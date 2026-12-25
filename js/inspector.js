@@ -1,6 +1,6 @@
-// Модуль инспектора карты (Этап 4):
+// Модуль инспектора карты:
 // переключатель «Промты | Заметки», нумерованные аккордеоны, парсер {{переменных}},
-// чек-лист, статус «На чём остановился», теги и автосохранение с защитой от сброса фокуса
+// чек-лист, статус «На чём остановился», теги, автосохранение и свайп вниз на телефоне
 
 import { generateId } from "./store.js";
 
@@ -48,14 +48,14 @@ function compilePromptText(text = "", valuesMap = {}) {
   });
 }
 
-// Надёжное копирование в буфер обмена (работает и на десктопе, и на Android)
+// Надёжное копирование в буфер обмена (десктоп + Android)
 async function copyToClipboard(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Переходим на резервный метод ниже
+      // Переходим на резервный метод
     }
   }
   const helper = document.createElement("textarea");
@@ -70,7 +70,6 @@ async function copyToClipboard(text) {
   return ok;
 }
 
-// Глубокое клонирование простой структуры карты для локального редактирования
 function cloneNode(node) {
   return {
     ...node,
@@ -81,7 +80,6 @@ function cloneNode(node) {
   };
 }
 
-// Собрать множество ID всех потомков карты, чтобы запретить циклические связи при смене родителя
 function getDescendantIds(rootId, allNodes) {
   const result = new Set([rootId]);
   const queue = [rootId];
@@ -98,7 +96,6 @@ function getDescendantIds(rootId, allNodes) {
   return result;
 }
 
-// Построить цепочку «хлебных крошек» от корня до текущей карты
 function buildBreadcrumbs(node, allNodes) {
   const map = new Map(allNodes.map((n) => [n.id, n]));
   const chain = [];
@@ -129,15 +126,16 @@ export function createInspector({
   let showMetaSettings = false;
   let lastSyncedUpdatedAt = 0;
 
-  // Храним открытые пункты аккордеона и введённые значения {{переменных}} в памяти сессии
   const expandedPrompts = new Set();
   const expandedNotes = new Set();
-  const variableValues = new Map(); // promptId -> { varName: value }
+  const variableValues = new Map();
 
   let saveTimer = null;
   let dirtyPatch = null;
 
-  // Немедленная отправка накопленных правок в Firebase
+  // Состояние свайпа вниз для мобильной шторки
+  let swipe = null;
+
   async function flushSave() {
     if (!saveTimer || !currentNodeId || !dirtyPatch) return;
     clearTimeout(saveTimer);
@@ -151,7 +149,6 @@ export function createInspector({
     await onUpdateNode(targetId, patchToSend);
   }
 
-  // Отложенное автосохранение при вводе текста (450ms пауза)
   function scheduleSave(patch) {
     if (!draft) return;
     Object.assign(draft, patch);
@@ -163,7 +160,6 @@ export function createInspector({
     }, 450);
   }
 
-  // Мгновенное сохранение для структурных кликов (добавить/удалить/чекбокс/порядок)
   async function saveImmediate(patch) {
     if (!draft || !currentNodeId) return;
     Object.assign(draft, patch);
@@ -176,7 +172,6 @@ export function createInspector({
     await onUpdateNode(currentNodeId, merged);
   }
 
-  // Генерация HTML блока переменных {{...}} для конкретного промта
   function renderVarsHtml(prompt) {
     const vars = extractVariables(prompt.body);
     if (vars.length === 0) return "";
@@ -206,7 +201,6 @@ export function createInspector({
     `;
   }
 
-  // Генерация одного элемента нумерованного аккордеона (для промта или заметки)
   function renderAccordionItem(item, index, total, kind) {
     const isPrompt = kind === "prompt";
     const isOpen = isPrompt ? expandedPrompts.has(item.id) : expandedNotes.has(item.id);
@@ -301,10 +295,11 @@ export function createInspector({
     `;
   }
 
-  // Полная отрисовка содержимого шторки
   function renderDrawer() {
     if (!draft) {
-      drawerEl.classList.remove("is-open");
+      drawerEl.classList.remove("is-swiping", "is-open");
+      drawerEl.style.transform = "";
+      backdropEl.style.opacity = "";
       backdropEl.classList.remove("is-open");
       setTimeout(() => {
         if (!currentNodeId) {
@@ -312,7 +307,7 @@ export function createInspector({
           backdropEl.classList.add("hidden");
           drawerEl.innerHTML = "";
         }
-      }, 220);
+      }, 240);
       return;
     }
 
@@ -329,7 +324,6 @@ export function createInspector({
     const totalChecks = draft.checklist.length;
     const notesBadge = totalChecks > 0 ? `${doneChecks}/${totalChecks}` : String(draft.notes.length);
 
-    // Вкладка Промты
     const promptsTabHtml = `
       <div>
         <div class="insp-section-label">
@@ -349,7 +343,6 @@ export function createInspector({
       <button class="btn-add-block" type="button" data-insp-action="add-prompt">+ Добавить промт</button>
     `;
 
-    // Вкладка Заметки
     const notesTabHtml = `
       <div class="status-card">
         <div class="insp-section-label">
@@ -416,7 +409,9 @@ export function createInspector({
     `;
 
     drawerEl.innerHTML = `
-      <div class="insp-handle"></div>
+      <div class="insp-handle-zone" aria-label="Потяните вниз, чтобы закрыть">
+        <div class="insp-handle"></div>
+      </div>
 
       <header class="insp-header">
         <div class="insp-top-row">
@@ -535,7 +530,6 @@ export function createInspector({
       </div>
     `;
 
-    // Плавно открываем шторку
     drawerEl.classList.remove("hidden");
     backdropEl.classList.remove("hidden");
     requestAnimationFrame(() => {
@@ -544,7 +538,6 @@ export function createInspector({
     });
   }
 
-  // Закрытие шторки с обязательным сохранением несохранённых символов
   async function close() {
     await flushSave();
     currentNodeId = null;
@@ -554,12 +547,10 @@ export function createInspector({
     if (onClose) onClose();
   }
 
-  // Синхронизация состояния шторки с общим store
   function sync(state) {
     allNodes = state.nodes || [];
     const nextId = state.selectedNodeId || null;
 
-    // 1. Карта закрыта
     if (!nextId) {
       if (currentNodeId) {
         flushSave();
@@ -573,7 +564,6 @@ export function createInspector({
 
     const found = allNodes.find((n) => n.id === nextId);
 
-    // 2. Карту удалили на другом устройстве или прямо сейчас
     if (!found) {
       currentNodeId = null;
       draft = null;
@@ -581,12 +571,19 @@ export function createInspector({
       return;
     }
 
-    // 3. Пользователь открыл новую (другую) карту
+    // Пользователь открыл карту: если на доске выбран режим «Промты» или «Заметки»,
+    // открываем карту сразу на соответствующей вкладке
     if (nextId !== currentNodeId) {
       flushSave();
       currentNodeId = nextId;
       draft = cloneNode(found);
-      activeTab = draft.defaultTab === "notes" ? "notes" : "prompts";
+
+      if (state.activeView === "board" && (state.boardFilter === "prompts" || state.boardFilter === "notes")) {
+        activeTab = state.boardFilter;
+      } else {
+        activeTab = draft.defaultTab === "notes" ? "notes" : "prompts";
+      }
+
       showMetaSettings = false;
       expandedPrompts.clear();
       expandedNotes.clear();
@@ -595,8 +592,6 @@ export function createInspector({
       return;
     }
 
-    // 4. Обновление текущей карты прилетело из Firebase (например, с другого устройства)
-    // Не трогаем DOM, если пользователь прямо сейчас печатает или есть несохранённый буфер
     const isTypingInside =
       drawerEl.contains(document.activeElement) &&
       ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
@@ -611,14 +606,119 @@ export function createInspector({
   }
 
   // =========================================================
-  // Обработка кликов внутри шторки (делегирование)
+  // Умный свайп вниз для закрытия шторки на S25 Ultra (<= 768px)
+  // =========================================================
+  drawerEl.addEventListener(
+    "touchstart",
+    (e) => {
+      if (window.innerWidth > 768) return;
+      if (!drawerEl.classList.contains("is-open") || e.touches.length !== 1) return;
+
+      // Не перехватываем касания по полям ввода текста, чтобы не мешать редактированию
+      if (e.target.closest("input, textarea, select")) return;
+
+      const touch = e.touches[0];
+      const fromTopZone = Boolean(
+        e.target.closest(".insp-handle-zone, .insp-header, .insp-tabs-wrap")
+      );
+      const bodyEl = drawerEl.querySelector(".insp-body");
+
+      // В основной области свайп вниз возможен только если список прокручен до самого верха
+      if (!fromTopZone && bodyEl && bodyEl.scrollTop > 2) return;
+
+      swipe = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: Date.now(),
+        fromTopZone,
+        bodyEl,
+        active: false,
+        lastDy: 0
+      };
+    },
+    { passive: true }
+  );
+
+  drawerEl.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!swipe || e.touches.length !== 1) return;
+
+      const touch = e.touches[0];
+      const dx = touch.clientX - swipe.startX;
+      const dy = touch.clientY - swipe.startY;
+
+      if (!swipe.active) {
+        // Горизонтальный жест или скролл вниз по списку -> отдаём управление браузеру
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
+          swipe = null;
+          return;
+        }
+        if (dy < -8) {
+          swipe = null;
+          return;
+        }
+
+        if (dy > 8) {
+          if (!swipe.fromTopZone && swipe.bodyEl && swipe.bodyEl.scrollTop > 2) {
+            swipe = null;
+            return;
+          }
+          swipe.active = true;
+          drawerEl.classList.add("is-swiping");
+        } else {
+          return;
+        }
+      }
+
+      // Шторка плавно едет вниз за пальцем
+      if (e.cancelable) e.preventDefault();
+      const offset = Math.max(0, dy);
+      swipe.lastDy = offset;
+      drawerEl.style.transform = `translateY(${offset}px)`;
+
+      const height = drawerEl.offsetHeight || 520;
+      const opacity = Math.max(0, 1 - offset / height);
+      backdropEl.style.opacity = String(opacity);
+    },
+    { passive: false }
+  );
+
+  function finishSwipe() {
+    if (!swipe) return;
+
+    const wasActive = swipe.active;
+    const distance = swipe.lastDy;
+    const elapsed = Math.max(1, Date.now() - swipe.startTime);
+    const velocity = distance / elapsed; // px в миллисекунду
+    swipe = null;
+
+    if (!wasActive) return;
+
+    drawerEl.classList.remove("is-swiping");
+    backdropEl.style.opacity = "";
+
+    // Закрываем, если потянули больше 110px или сделали короткое быстрое смахивание вниз
+    if (distance > 110 || (distance > 45 && velocity > 0.42)) {
+      drawerEl.style.transform = "";
+      close();
+    } else {
+      // Иначе мягко возвращаем шторку обратно вверх
+      drawerEl.style.transform = "";
+    }
+  }
+
+  drawerEl.addEventListener("touchend", finishSwipe);
+  drawerEl.addEventListener("touchcancel", finishSwipe);
+
+  // =========================================================
+  // Обработка кликов внутри шторки
   // =========================================================
   backdropEl.addEventListener("click", () => close());
 
   drawerEl.addEventListener("click", async (e) => {
     if (!draft) return;
 
-    // Переход по «хлебным крошкам» к родительской карте
     const jumpBtn = e.target.closest("[data-jump-node]");
     if (jumpBtn) {
       await flushSave();
@@ -626,7 +726,6 @@ export function createInspector({
       return;
     }
 
-    // Смена цвета ветки
     const colorBtn = e.target.closest("[data-set-color]");
     if (colorBtn) {
       const color = colorBtn.dataset.setColor;
@@ -635,7 +734,6 @@ export function createInspector({
       return;
     }
 
-    // Удаление тега
     const removeTagBtn = e.target.closest("[data-remove-tag]");
     if (removeTagBtn) {
       const tag = removeTagBtn.dataset.removeTag;
@@ -645,7 +743,6 @@ export function createInspector({
       return;
     }
 
-    // Переключение главного тумблера Промты | Заметки
     const tabBtn = e.target.closest("[data-switch-tab]");
     if (tabBtn) {
       const nextTab = tabBtn.dataset.switchTab;
@@ -657,7 +754,6 @@ export function createInspector({
       return;
     }
 
-    // Основные действия шторки и аккордеона
     const actionEl = e.target.closest("[data-insp-action]");
     if (!actionEl) return;
 
@@ -686,7 +782,6 @@ export function createInspector({
       return;
     }
 
-    // Добавить новый промт и сразу раскрыть его
     if (action === "add-prompt") {
       await flushSave();
       const newItem = { id: generateId("p"), title: "", body: "" };
@@ -694,12 +789,13 @@ export function createInspector({
       expandedPrompts.add(newItem.id);
       await saveImmediate({ prompts: nextPrompts });
       renderDrawer();
-      const focusEl = drawerEl.querySelector(`[data-item-kind="prompt"][data-item-id="${newItem.id}"][data-item-field="title"]`);
+      const focusEl = drawerEl.querySelector(
+        `[data-item-kind="prompt"][data-item-id="${newItem.id}"][data-item-field="title"]`
+      );
       if (focusEl) focusEl.focus();
       return;
     }
 
-    // Добавить новую заметку и сразу раскрыть её
     if (action === "add-note") {
       await flushSave();
       const newItem = { id: generateId("n"), title: "", body: "" };
@@ -707,12 +803,13 @@ export function createInspector({
       expandedNotes.add(newItem.id);
       await saveImmediate({ notes: nextNotes });
       renderDrawer();
-      const focusEl = drawerEl.querySelector(`[data-item-kind="note"][data-item-id="${newItem.id}"][data-item-field="title"]`);
+      const focusEl = drawerEl.querySelector(
+        `[data-item-kind="note"][data-item-id="${newItem.id}"][data-item-field="title"]`
+      );
       if (focusEl) focusEl.focus();
       return;
     }
 
-    // Чек-лист: отметить выполненным / удалить пункт
     if (action === "toggle-check" || action === "delete-check") {
       const row = actionEl.closest("[data-check-id]");
       if (!row) return;
@@ -732,11 +829,10 @@ export function createInspector({
       return;
     }
 
-    // Действия с элементами аккордеона (промт или заметка)
     const accEl = actionEl.closest("[data-acc-id]");
     if (!accEl) return;
 
-    const kind = accEl.dataset.accKind; // prompt | note
+    const kind = accEl.dataset.accKind;
     const itemId = accEl.dataset.accId;
     const isPrompt = kind === "prompt";
     const listKey = isPrompt ? "prompts" : "notes";
@@ -746,7 +842,6 @@ export function createInspector({
     if (idx === -1) return;
 
     if (action === "toggle-acc") {
-      // Игнорируем клик, если нажали на кнопку внутри шапки аккордеона
       if (e.target.closest("button")) return;
       await flushSave();
       if (expandedSet.has(itemId)) expandedSet.delete(itemId);
@@ -817,7 +912,6 @@ export function createInspector({
     if (!draft) return;
     const target = e.target;
 
-    // 1. Заголовок самой карты
     if (target.id === "insp-node-title") {
       const val = target.value;
       const currentCrumb = drawerEl.querySelector(".insp-crumb-current");
@@ -826,13 +920,11 @@ export function createInspector({
       return;
     }
 
-    // 2. Поле «На чём остановился»
     if (target.id === "insp-status-note") {
       scheduleSave({ statusNote: target.value });
       return;
     }
 
-    // 3. Поля значений переменных {{...}} (хранятся в сессии для быстрой подстановки)
     if (target.dataset.varPrompt) {
       const pid = target.dataset.varPrompt;
       const key = target.dataset.varKey;
@@ -842,7 +934,6 @@ export function createInspector({
       return;
     }
 
-    // 4. Название или текст промта / заметки внутри аккордеона
     if (target.dataset.itemField) {
       const { itemField, itemKind, itemId } = target.dataset;
       const listKey = itemKind === "prompt" ? "prompts" : "notes";
@@ -851,7 +942,6 @@ export function createInspector({
         item.id === itemId ? { ...item, [itemField]: target.value } : item
       );
 
-      // Живое обновление заголовка в шапке аккордеона без перерисовки всего списка
       if (itemField === "title") {
         const displayEl = drawerEl.querySelector(`[data-acc-title-display="${itemId}"]`);
         if (displayEl) {
@@ -862,7 +952,6 @@ export function createInspector({
         }
       }
 
-      // Живое обновление окошек {{переменных}} при вводе текста промта
       if (itemKind === "prompt" && itemField === "body") {
         const slot = drawerEl.querySelector(`[data-vars-slot="${itemId}"]`);
         if (slot) {
@@ -875,7 +964,6 @@ export function createInspector({
     }
   });
 
-  // Смена родительской ветки через выпадающий список
   drawerEl.addEventListener("change", async (e) => {
     if (!draft) return;
     if (e.target.id === "insp-parent-select") {
@@ -886,7 +974,6 @@ export function createInspector({
     }
   });
 
-  // Добавление пункта в чек-лист по Enter / кнопке «+»
   drawerEl.addEventListener("submit", async (e) => {
     if (!draft || e.target.id !== "insp-check-form") return;
     e.preventDefault();
@@ -904,7 +991,6 @@ export function createInspector({
     if (nextInput) nextInput.focus();
   });
 
-  // Добавление нового #тега по Enter или запятой
   drawerEl.addEventListener("keydown", async (e) => {
     if (!draft || e.target.id !== "insp-tag-input") return;
     if (e.key !== "Enter" && e.key !== ",") return;
