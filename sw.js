@@ -1,8 +1,8 @@
-// Service Worker для Промт.ИИ (Этап 6)
-// Стратегия Network-First для файлов приложения — правки на GitHub прилетают сразу,
-// а при отсутствии интернета приложение мгновенно стартует из локального кэша.
+// Service Worker для Промт.ИИ (v2)
+// Стратегия Network-First с таймаутом 2.5с: при хорошем интернете правки с GitHub
+// прилетают сразу, а в офлайне или на слабой связи приложение мгновенно берёт кэш.
 
-const CACHE_NAME = "prompt-ai-shell-v1";
+const CACHE_NAME = "prompt-ai-shell-v2";
 
 // Локальные файлы оболочки приложения
 const APP_ASSETS = [
@@ -10,6 +10,8 @@ const APP_ASSETS = [
   "./index.html",
   "./manifest.json",
   "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png",
   "./css/style.css",
   "./css/inspector.css",
   "./css/features.css",
@@ -22,12 +24,28 @@ const APP_ASSETS = [
   "./js/app.js"
 ];
 
-// Модули Firebase SDK (кэшируем отдельно, чтобы JS-импорты не падали в офлайне)
+// Модули Firebase SDK (кэшируем отдельно, чтобы JS-импорты работали в офлайне)
 const FIREBASE_CDN_ASSETS = [
   "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js",
   "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js",
   "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"
 ];
+
+// Запрос в сеть с таймаутом, чтобы при слабом сигнале не ждать ответа по 30 секунд
+function fetchWithTimeout(request, timeoutMs = 2500) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Network timeout")), timeoutMs);
+    fetch(request)
+      .then((resp) => {
+        clearTimeout(timer);
+        resolve(resp);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
 
 // Хосты, которые нельзя перехватывать (живые запросы к БД и Google Auth)
 function shouldBypass(url) {
@@ -37,7 +55,7 @@ function shouldBypass(url) {
     host.includes("identitytoolkit.googleapis.com") ||
     host.includes("securetoken.googleapis.com") ||
     host.includes("accounts.google.com") ||
-    host.includes("googleapis.com") && !host.includes("fonts.googleapis.com")
+    (host.includes("googleapis.com") && !host.includes("fonts.googleapis.com"))
   );
 }
 
@@ -45,15 +63,10 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      // Кэшируем каркас сайта
       await cache.addAll(APP_ASSETS);
-
-      // Кэшируем SDK Firebase (ошибку сети при установке не делаем фатальной)
       await Promise.allSettled(
         FIREBASE_CDN_ASSETS.map((url) => cache.add(url))
       );
-
-      // Сразу активируем свежую версию Service Worker без ожидания закрытия всех вкладок
       await self.skipWaiting();
     })()
   );
@@ -81,19 +94,19 @@ self.addEventListener("fetch", (event) => {
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (shouldBypass(url)) return;
 
-  // 1. Наши файлы на GitHub Pages: сначала сеть (свежие правки), при офлайне — кэш
+  // 1. Файлы нашего сайта: сеть (до 2.5с) -> при офлайне мгновенно кэш
   if (url.origin === self.location.origin) {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE_NAME);
         try {
-          const networkResp = await fetch(request);
+          const networkResp = await fetchWithTimeout(request, 2500);
           if (networkResp && networkResp.ok) {
             cache.put(request, networkResp.clone());
           }
           return networkResp;
         } catch {
-          const cached = await cache.match(request);
+          const cached = await cache.match(request, { ignoreSearch: true });
           if (cached) return cached;
           if (request.mode === "navigate") {
             return cache.match("./index.html");
@@ -105,7 +118,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Статичные файлы Firebase CDN и Google Fonts: сначала кэш (быстрее и работает без сети)
+  // 2. Статика Firebase SDK и шрифты Google: сначала кэш (работает без сети)
   if (
     url.hostname === "www.gstatic.com" ||
     url.hostname === "fonts.googleapis.com" ||
