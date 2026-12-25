@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/inspector.css">
 </head>
 <body>
   <!-- Индикатор стартовой загрузки сессии -->
@@ -148,16 +149,14 @@
 
       <!-- Контейнер экранов вкладок -->
       <main id="content-area" class="content-area">
-        <!-- Экран: Бесконечная нодовая доска (Этап 3) -->
+        <!-- Экран: Бесконечная нодовая доска -->
         <section class="view-pane view-pane-board" data-pane="board">
           <div id="board-viewport" class="board-viewport">
-            <!-- Подвижный мир доски: SVG-связи и слой карточек делят общую систему координат -->
             <div id="board-world" class="board-world">
               <svg id="board-edges" class="board-edges" width="1" height="1"></svg>
               <div id="board-nodes" class="board-nodes"></div>
             </div>
 
-            <!-- Заглушка, если на доске ещё нет ни одной карты -->
             <div id="board-empty" class="board-empty hidden">
               <div class="empty-state glass-card">
                 <h3>Нодовая доска пуста</h3>
@@ -166,7 +165,6 @@
               </div>
             </div>
 
-            <!-- Верхняя плавающая панель фильтра подсветки -->
             <div class="board-overlay-top">
               <div id="board-filter" class="board-filter-group" role="group" aria-label="Подсветка на доске">
                 <button class="filter-pill active" type="button" data-filter="all">Все</button>
@@ -175,7 +173,6 @@
               </div>
             </div>
 
-            <!-- Нижняя левая панель масштаба -->
             <div class="board-overlay-bottom-left">
               <div class="board-control-group">
                 <button id="btn-zoom-out" class="board-ctrl-btn" type="button" title="Уменьшить">−</button>
@@ -190,7 +187,6 @@
               </div>
             </div>
 
-            <!-- Нижняя правая кнопка автовыравнивания дерева -->
             <div class="board-overlay-bottom-right">
               <button id="btn-auto-layout" class="board-action-pill" type="button" title="Автоматически выстроить все ветки дерева">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -219,7 +215,7 @@
         <section class="view-pane" data-pane="inbox">
           <div class="empty-state glass-card">
             <h3>Инбокс черновиков</h3>
-            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно свободно строить и двигать дерево на Доске.</p>
+            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно наполнять карты промтами, чек-листами и заметками.</p>
           </div>
         </section>
 
@@ -313,6 +309,10 @@
       </button>
     </nav>
   </div>
+
+  <!-- Шторка инспектора карты (Этап 4: справа на ноуте, снизу на S25 Ultra) -->
+  <div id="inspector-backdrop" class="inspector-backdrop hidden"></div>
+  <aside id="inspector-drawer" class="inspector-drawer hidden" aria-label="Инспектор карты"></aside>
 
   <!-- Модальное окно создания новой карты -->
   <div id="modal-create-node" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
