@@ -1,0 +1,934 @@
+// Модуль инспектора карты (Этап 4):
+// переключатель «Промты | Заметки», нумерованные аккордеоны, парсер {{переменных}},
+// чек-лист, статус «На чём остановился», теги и автосохранение с защитой от сброса фокуса
+
+import { generateId } from "./store.js";
+
+const COLOR_PALETTE = [
+  { hex: "#f59e0b", name: "Янтарный" },
+  { hex: "#3b82f6", name: "Синий" },
+  { hex: "#a855f7", name: "Фиолетовый" },
+  { hex: "#10b981", name: "Изумрудный" },
+  { hex: "#f43f5e", name: "Коралловый" },
+  { hex: "#64748b", name: "Графитовый" }
+];
+
+function escapeHtml(str = "") {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+// Извлекаем уникальные имена переменных формата {{Переменная}} из текста промта
+function extractVariables(text = "") {
+  const regex = /\{\{\s*([^{}]+?)\s*\}\}/g;
+  const result = [];
+  const seen = new Set();
+  let match;
+
+  while ((match = regex.exec(text)) !== null) {
+    const key = match[1].trim();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+// Подставляем введённые значения переменных перед копированием в буфер
+function compilePromptText(text = "", valuesMap = {}) {
+  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (fullMatch, rawKey) => {
+    const key = rawKey.trim();
+    const val = (valuesMap[key] || "").trim();
+    return val ? val : fullMatch;
+  });
+}
+
+// Надёжное копирование в буфер обмена (работает и на десктопе, и на Android)
+async function copyToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Переходим на резервный метод ниже
+    }
+  }
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.appendChild(helper);
+  helper.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(helper);
+  return ok;
+}
+
+// Глубокое клонирование простой структуры карты для локального редактирования
+function cloneNode(node) {
+  return {
+    ...node,
+    tags: Array.isArray(node.tags) ? [...node.tags] : [],
+    prompts: Array.isArray(node.prompts) ? node.prompts.map((p) => ({ ...p })) : [],
+    checklist: Array.isArray(node.checklist) ? node.checklist.map((c) => ({ ...c })) : [],
+    notes: Array.isArray(node.notes) ? node.notes.map((n) => ({ ...n })) : []
+  };
+}
+
+// Собрать множество ID всех потомков карты, чтобы запретить циклические связи при смене родителя
+function getDescendantIds(rootId, allNodes) {
+  const result = new Set([rootId]);
+  const queue = [rootId];
+
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const n of allNodes) {
+      if (n.parentId === cur && !result.has(n.id)) {
+        result.add(n.id);
+        queue.push(n.id);
+      }
+    }
+  }
+  return result;
+}
+
+// Построить цепочку «хлебных крошек» от корня до текущей карты
+function buildBreadcrumbs(node, allNodes) {
+  const map = new Map(allNodes.map((n) => [n.id, n]));
+  const chain = [];
+  const visited = new Set();
+  let cur = node;
+
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id);
+    chain.unshift(cur);
+    cur = cur.parentId ? map.get(cur.parentId) : null;
+  }
+  return chain;
+}
+
+export function createInspector({
+  drawerEl,
+  backdropEl,
+  onUpdateNode,
+  onDeleteNode,
+  onSelectNode,
+  onClose,
+  onToast
+}) {
+  let allNodes = [];
+  let currentNodeId = null;
+  let draft = null;
+  let activeTab = "prompts"; // prompts | notes
+  let showMetaSettings = false;
+  let lastSyncedUpdatedAt = 0;
+
+  // Храним открытые пункты аккордеона и введённые значения {{переменных}} в памяти сессии
+  const expandedPrompts = new Set();
+  const expandedNotes = new Set();
+  const variableValues = new Map(); // promptId -> { varName: value }
+
+  let saveTimer = null;
+  let dirtyPatch = null;
+
+  // Немедленная отправка накопленных правок в Firebase
+  async function flushSave() {
+    if (!saveTimer || !currentNodeId || !dirtyPatch) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+
+    const targetId = currentNodeId;
+    const patchToSend = dirtyPatch;
+    dirtyPatch = null;
+
+    lastSyncedUpdatedAt = Date.now() + 200;
+    await onUpdateNode(targetId, patchToSend);
+  }
+
+  // Отложенное автосохранение при вводе текста (450ms пауза)
+  function scheduleSave(patch) {
+    if (!draft) return;
+    Object.assign(draft, patch);
+    dirtyPatch = { ...(dirtyPatch || {}), ...patch };
+
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      flushSave();
+    }, 450);
+  }
+
+  // Мгновенное сохранение для структурных кликов (добавить/удалить/чекбокс/порядок)
+  async function saveImmediate(patch) {
+    if (!draft || !currentNodeId) return;
+    Object.assign(draft, patch);
+    clearTimeout(saveTimer);
+    saveTimer = null;
+
+    const merged = { ...(dirtyPatch || {}), ...patch };
+    dirtyPatch = null;
+    lastSyncedUpdatedAt = Date.now() + 200;
+    await onUpdateNode(currentNodeId, merged);
+  }
+
+  // Генерация HTML блока переменных {{...}} для конкретного промта
+  function renderVarsHtml(prompt) {
+    const vars = extractVariables(prompt.body);
+    if (vars.length === 0) return "";
+
+    const stored = variableValues.get(prompt.id) || {};
+    return `
+      <div class="vars-box">
+        <div class="vars-title">Переменные для подстановки</div>
+        ${vars
+          .map(
+            (key) => `
+          <label class="var-row">
+            <span class="var-label" title="${escapeHtml(key)}">${escapeHtml(key)}</span>
+            <input
+              class="var-input"
+              type="text"
+              data-var-prompt="${escapeHtml(prompt.id)}"
+              data-var-key="${escapeHtml(key)}"
+              value="${escapeHtml(stored[key] || "")}"
+              placeholder="Значение..."
+            >
+          </label>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  // Генерация одного элемента нумерованного аккордеона (для промта или заметки)
+  function renderAccordionItem(item, index, total, kind) {
+    const isPrompt = kind === "prompt";
+    const isOpen = isPrompt ? expandedPrompts.has(item.id) : expandedNotes.has(item.id);
+    const titleText = (item.title || "").trim();
+    const copyLabel = isPrompt ? "Копировать промт" : "Копировать заметку";
+
+    return `
+      <div class="acc-item ${isPrompt ? "acc-item-prompt" : "acc-item-note"} ${isOpen ? "is-open" : ""}" data-acc-kind="${kind}" data-acc-id="${escapeHtml(item.id)}">
+        <div class="acc-head" data-insp-action="toggle-acc">
+          <span class="acc-num">${index + 1}</span>
+          <span class="acc-title ${titleText ? "" : "is-placeholder"}" data-acc-title-display="${escapeHtml(item.id)}">
+            ${titleText ? escapeHtml(titleText) : isPrompt ? "Промт без названия" : "Заметка без названия"}
+          </span>
+
+          <div class="acc-actions">
+            <button class="acc-copy-pill" type="button" data-insp-action="copy-item" title="${copyLabel}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              <span>Копир.</span>
+            </button>
+
+            <button class="acc-icon-btn" type="button" data-insp-action="move-up" title="Выше" ${index === 0 ? "disabled" : ""}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polyline points="18 15 12 9 6 15"/>
+              </svg>
+            </button>
+
+            <button class="acc-icon-btn" type="button" data-insp-action="move-down" title="Ниже" ${index === total - 1 ? "disabled" : ""}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+
+            <button class="acc-icon-btn danger-hover" type="button" data-insp-action="delete-item" title="Удалить">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+              </svg>
+            </button>
+
+            <span class="acc-icon-btn acc-chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </span>
+          </div>
+        </div>
+
+        ${
+          isOpen
+            ? `
+          <div class="acc-body">
+            <input
+              class="acc-field-title"
+              type="text"
+              data-item-field="title"
+              data-item-kind="${kind}"
+              data-item-id="${escapeHtml(item.id)}"
+              value="${escapeHtml(item.title || "")}"
+              placeholder="${isPrompt ? "Название промта (напр.: Освещение, Телевизор)" : "Название заметки (напр.: Правки заказчика)"}"
+              maxlength="100"
+            >
+
+            <textarea
+              class="acc-textarea"
+              data-item-field="body"
+              data-item-kind="${kind}"
+              data-item-id="${escapeHtml(item.id)}"
+              placeholder="${
+                isPrompt
+                  ? "Чистый текст промта для нейросети... Подсказка: используй {{Переменная}} для быстрой подстановки."
+                  : "Текст заметки, детали, ссылки или мысли по этому ракурсу..."
+              }"
+            >${escapeHtml(item.body || "")}</textarea>
+
+            ${isPrompt ? `<div data-vars-slot="${escapeHtml(item.id)}">${renderVarsHtml(item)}</div>` : ""}
+
+            <button class="btn-copy-full" type="button" data-insp-action="copy-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              <span>${copyLabel}</span>
+            </button>
+          </div>
+        `
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  // Полная отрисовка содержимого шторки
+  function renderDrawer() {
+    if (!draft) {
+      drawerEl.classList.remove("is-open");
+      backdropEl.classList.remove("is-open");
+      setTimeout(() => {
+        if (!currentNodeId) {
+          drawerEl.classList.add("hidden");
+          backdropEl.classList.add("hidden");
+          drawerEl.innerHTML = "";
+        }
+      }, 220);
+      return;
+    }
+
+    drawerEl.style.setProperty("--insp-color", draft.color || "#f59e0b");
+
+    const crumbs = buildBreadcrumbs(draft, allNodes);
+    const forbiddenParents = getDescendantIds(draft.id, allNodes);
+    const validParents = allNodes
+      .filter((n) => !forbiddenParents.has(n.id))
+      .sort((a, b) => a.title.localeCompare(b.title, "ru"));
+
+    const promptsCount = draft.prompts.length;
+    const doneChecks = draft.checklist.filter((c) => c.done).length;
+    const totalChecks = draft.checklist.length;
+    const notesBadge = totalChecks > 0 ? `${doneChecks}/${totalChecks}` : String(draft.notes.length);
+
+    // Вкладка Промты
+    const promptsTabHtml = `
+      <div>
+        <div class="insp-section-label">
+          <span>Список промтов карты</span>
+          <span>${promptsCount} шт.</span>
+        </div>
+
+        ${
+          promptsCount > 0
+            ? `<div class="acc-list">${draft.prompts
+                .map((p, idx) => renderAccordionItem(p, idx, promptsCount, "prompt"))
+                .join("")}</div>`
+            : `<div class="insp-empty-hint">Промтов пока нет. Нажми кнопку ниже, чтобы добавить первый (например, «Освещение» или «Телевизор»).</div>`
+        }
+      </div>
+
+      <button class="btn-add-block" type="button" data-insp-action="add-prompt">+ Добавить промт</button>
+    `;
+
+    // Вкладка Заметки
+    const notesTabHtml = `
+      <div class="status-card">
+        <div class="insp-section-label">
+          <span>На чём остановился</span>
+        </div>
+        <textarea
+          class="status-textarea"
+          id="insp-status-note"
+          placeholder="Коротко запиши текущий статус: что уже сделал и какой следующий шаг..."
+        >${escapeHtml(draft.statusNote || "")}</textarea>
+      </div>
+
+      <div class="checklist-box">
+        <div class="insp-section-label">
+          <span>Чек-лист задач</span>
+          <span>${doneChecks}/${totalChecks}</span>
+        </div>
+
+        ${
+          totalChecks > 0
+            ? `<div class="checklist-items">
+                ${draft.checklist
+                  .map(
+                    (item) => `
+                  <div class="check-row ${item.done ? "is-done" : ""}" data-check-id="${escapeHtml(item.id)}">
+                    <input class="check-box" type="checkbox" ${item.done ? "checked" : ""} data-insp-action="toggle-check">
+                    <span class="check-text" data-insp-action="toggle-check">${escapeHtml(item.text)}</span>
+                    <button class="acc-icon-btn danger-hover" type="button" data-insp-action="delete-check" title="Удалить пункт">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                      </svg>
+                    </button>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
+        <form id="insp-check-form" class="check-add-form">
+          <input id="insp-check-input" class="check-add-input" type="text" placeholder="+ Добавить пункт в чек-лист..." maxlength="160">
+          <button class="check-add-btn" type="submit" title="Добавить">+</button>
+        </form>
+      </div>
+
+      <div>
+        <div class="insp-section-label">
+          <span>Заметки по карте</span>
+          <span>${draft.notes.length} шт.</span>
+        </div>
+
+        ${
+          draft.notes.length > 0
+            ? `<div class="acc-list">${draft.notes
+                .map((n, idx) => renderAccordionItem(n, idx, draft.notes.length, "note"))
+                .join("")}</div>`
+            : `<div class="insp-empty-hint">Дополнительных заметок пока нет. Добавляй сюда правки, идеи и ссылки — каждую можно скопировать в один клик.</div>`
+        }
+      </div>
+
+      <button class="btn-add-block" type="button" data-insp-action="add-note">+ Добавить заметку</button>
+    `;
+
+    drawerEl.innerHTML = `
+      <div class="insp-handle"></div>
+
+      <header class="insp-header">
+        <div class="insp-top-row">
+          <nav class="insp-breadcrumbs" aria-label="Путь карты">
+            ${crumbs
+              .map((c, idx) =>
+                idx < crumbs.length - 1
+                  ? `<button class="insp-crumb-btn" type="button" data-jump-node="${escapeHtml(c.id)}">${escapeHtml(c.title)}</button><span class="insp-crumb-sep">/</span>`
+                  : `<span class="insp-crumb-current">${escapeHtml(c.title)}</span>`
+              )
+              .join("")}
+          </nav>
+
+          <div class="insp-header-actions">
+            <button class="icon-btn ${showMetaSettings ? "fav-active" : ""}" type="button" data-insp-action="toggle-meta" title="Цвет и родительская ветка">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+              </svg>
+            </button>
+
+            <button class="icon-btn ${draft.isFavorite ? "fav-active" : ""}" type="button" data-insp-action="toggle-fav" title="В избранное">
+              <svg viewBox="0 0 24 24" fill="${draft.isFavorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+            </button>
+
+            <button class="icon-btn danger-hover" type="button" data-insp-action="delete-node" title="Удалить карту">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"/>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+              </svg>
+            </button>
+
+            <button class="icon-btn" type="button" data-insp-action="close" title="Закрыть (Esc)">&times;</button>
+          </div>
+        </div>
+
+        <input
+          id="insp-node-title"
+          class="insp-title-input"
+          type="text"
+          value="${escapeHtml(draft.title || "")}"
+          placeholder="Название карты"
+          maxlength="80"
+        >
+
+        ${
+          showMetaSettings
+            ? `
+          <div class="insp-meta-box">
+            <div class="insp-meta-row">
+              <span>Цвет ветки</span>
+              <div class="insp-mini-colors">
+                ${COLOR_PALETTE.map(
+                  (c) => `
+                  <button
+                    class="insp-color-dot ${draft.color === c.hex ? "active" : ""}"
+                    type="button"
+                    data-set-color="${c.hex}"
+                    style="--swatch: ${c.hex}"
+                    title="${c.name}"
+                  ></button>
+                `
+                ).join("")}
+              </div>
+            </div>
+
+            <div class="insp-meta-row">
+              <span>Родитель</span>
+              <select id="insp-parent-select" class="insp-parent-select">
+                <option value="">Без родителя (корень)</option>
+                ${validParents
+                  .map(
+                    (p) =>
+                      `<option value="${escapeHtml(p.id)}" ${draft.parentId === p.id ? "selected" : ""}>${escapeHtml(p.title)}</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>
+          </div>
+        `
+            : ""
+        }
+
+        <div class="insp-tags-bar">
+          ${draft.tags
+            .map(
+              (tag) => `
+            <span class="tag-chip">
+              #${escapeHtml(tag)}
+              <button class="tag-remove-btn" type="button" data-remove-tag="${escapeHtml(tag)}" title="Убрать тег">&times;</button>
+            </span>
+          `
+            )
+            .join("")}
+          <input id="insp-tag-input" class="tag-add-input" type="text" placeholder="+ #тег (Enter)" maxlength="24">
+        </div>
+      </header>
+
+      <div class="insp-tabs-wrap">
+        <div class="insp-tabs" role="tablist">
+          <button class="insp-tab-btn ${activeTab === "prompts" ? "active" : ""}" type="button" data-switch-tab="prompts" role="tab">
+            <span>Промты</span>
+            <span class="insp-tab-count">${promptsCount}</span>
+          </button>
+          <button class="insp-tab-btn ${activeTab === "notes" ? "active" : ""}" type="button" data-switch-tab="notes" role="tab">
+            <span>Заметки</span>
+            <span class="insp-tab-count">${notesBadge}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="insp-body">
+        ${activeTab === "prompts" ? promptsTabHtml : notesTabHtml}
+      </div>
+    `;
+
+    // Плавно открываем шторку
+    drawerEl.classList.remove("hidden");
+    backdropEl.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      drawerEl.classList.add("is-open");
+      backdropEl.classList.add("is-open");
+    });
+  }
+
+  // Закрытие шторки с обязательным сохранением несохранённых символов
+  async function close() {
+    await flushSave();
+    currentNodeId = null;
+    draft = null;
+    showMetaSettings = false;
+    renderDrawer();
+    if (onClose) onClose();
+  }
+
+  // Синхронизация состояния шторки с общим store
+  function sync(state) {
+    allNodes = state.nodes || [];
+    const nextId = state.selectedNodeId || null;
+
+    // 1. Карта закрыта
+    if (!nextId) {
+      if (currentNodeId) {
+        flushSave();
+        currentNodeId = null;
+        draft = null;
+        showMetaSettings = false;
+        renderDrawer();
+      }
+      return;
+    }
+
+    const found = allNodes.find((n) => n.id === nextId);
+
+    // 2. Карту удалили на другом устройстве или прямо сейчас
+    if (!found) {
+      currentNodeId = null;
+      draft = null;
+      renderDrawer();
+      return;
+    }
+
+    // 3. Пользователь открыл новую (другую) карту
+    if (nextId !== currentNodeId) {
+      flushSave();
+      currentNodeId = nextId;
+      draft = cloneNode(found);
+      activeTab = draft.defaultTab === "notes" ? "notes" : "prompts";
+      showMetaSettings = false;
+      expandedPrompts.clear();
+      expandedNotes.clear();
+      lastSyncedUpdatedAt = found.updatedAt || 0;
+      renderDrawer();
+      return;
+    }
+
+    // 4. Обновление текущей карты прилетело из Firebase (например, с другого устройства)
+    // Не трогаем DOM, если пользователь прямо сейчас печатает или есть несохранённый буфер
+    const isTypingInside =
+      drawerEl.contains(document.activeElement) &&
+      ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+
+    if (saveTimer || isTypingInside) return;
+
+    if ((found.updatedAt || 0) > lastSyncedUpdatedAt) {
+      draft = cloneNode(found);
+      lastSyncedUpdatedAt = found.updatedAt || 0;
+      renderDrawer();
+    }
+  }
+
+  // =========================================================
+  // Обработка кликов внутри шторки (делегирование)
+  // =========================================================
+  backdropEl.addEventListener("click", () => close());
+
+  drawerEl.addEventListener("click", async (e) => {
+    if (!draft) return;
+
+    // Переход по «хлебным крошкам» к родительской карте
+    const jumpBtn = e.target.closest("[data-jump-node]");
+    if (jumpBtn) {
+      await flushSave();
+      onSelectNode(jumpBtn.dataset.jumpNode);
+      return;
+    }
+
+    // Смена цвета ветки
+    const colorBtn = e.target.closest("[data-set-color]");
+    if (colorBtn) {
+      const color = colorBtn.dataset.setColor;
+      await saveImmediate({ color });
+      renderDrawer();
+      return;
+    }
+
+    // Удаление тега
+    const removeTagBtn = e.target.closest("[data-remove-tag]");
+    if (removeTagBtn) {
+      const tag = removeTagBtn.dataset.removeTag;
+      const nextTags = draft.tags.filter((t) => t !== tag);
+      await saveImmediate({ tags: nextTags });
+      renderDrawer();
+      return;
+    }
+
+    // Переключение главного тумблера Промты | Заметки
+    const tabBtn = e.target.closest("[data-switch-tab]");
+    if (tabBtn) {
+      const nextTab = tabBtn.dataset.switchTab;
+      if (nextTab === activeTab) return;
+      await flushSave();
+      activeTab = nextTab;
+      await saveImmediate({ defaultTab: nextTab });
+      renderDrawer();
+      return;
+    }
+
+    // Основные действия шторки и аккордеона
+    const actionEl = e.target.closest("[data-insp-action]");
+    if (!actionEl) return;
+
+    const action = actionEl.dataset.inspAction;
+
+    if (action === "close") {
+      close();
+      return;
+    }
+
+    if (action === "toggle-meta") {
+      showMetaSettings = !showMetaSettings;
+      renderDrawer();
+      return;
+    }
+
+    if (action === "toggle-fav") {
+      await saveImmediate({ isFavorite: !draft.isFavorite });
+      renderDrawer();
+      return;
+    }
+
+    if (action === "delete-node") {
+      await flushSave();
+      onDeleteNode(draft.id);
+      return;
+    }
+
+    // Добавить новый промт и сразу раскрыть его
+    if (action === "add-prompt") {
+      await flushSave();
+      const newItem = { id: generateId("p"), title: "", body: "" };
+      const nextPrompts = [...draft.prompts, newItem];
+      expandedPrompts.add(newItem.id);
+      await saveImmediate({ prompts: nextPrompts });
+      renderDrawer();
+      const focusEl = drawerEl.querySelector(`[data-item-kind="prompt"][data-item-id="${newItem.id}"][data-item-field="title"]`);
+      if (focusEl) focusEl.focus();
+      return;
+    }
+
+    // Добавить новую заметку и сразу раскрыть её
+    if (action === "add-note") {
+      await flushSave();
+      const newItem = { id: generateId("n"), title: "", body: "" };
+      const nextNotes = [...draft.notes, newItem];
+      expandedNotes.add(newItem.id);
+      await saveImmediate({ notes: nextNotes });
+      renderDrawer();
+      const focusEl = drawerEl.querySelector(`[data-item-kind="note"][data-item-id="${newItem.id}"][data-item-field="title"]`);
+      if (focusEl) focusEl.focus();
+      return;
+    }
+
+    // Чек-лист: отметить выполненным / удалить пункт
+    if (action === "toggle-check" || action === "delete-check") {
+      const row = actionEl.closest("[data-check-id]");
+      if (!row) return;
+      const checkId = row.dataset.checkId;
+
+      if (action === "toggle-check") {
+        const nextList = draft.checklist.map((c) =>
+          c.id === checkId ? { ...c, done: !c.done } : c
+        );
+        await saveImmediate({ checklist: nextList });
+        renderDrawer();
+      } else {
+        const nextList = draft.checklist.filter((c) => c.id !== checkId);
+        await saveImmediate({ checklist: nextList });
+        renderDrawer();
+      }
+      return;
+    }
+
+    // Действия с элементами аккордеона (промт или заметка)
+    const accEl = actionEl.closest("[data-acc-id]");
+    if (!accEl) return;
+
+    const kind = accEl.dataset.accKind; // prompt | note
+    const itemId = accEl.dataset.accId;
+    const isPrompt = kind === "prompt";
+    const listKey = isPrompt ? "prompts" : "notes";
+    const expandedSet = isPrompt ? expandedPrompts : expandedNotes;
+    const list = draft[listKey];
+    const idx = list.findIndex((item) => item.id === itemId);
+    if (idx === -1) return;
+
+    if (action === "toggle-acc") {
+      // Игнорируем клик, если нажали на кнопку внутри шапки аккордеона
+      if (e.target.closest("button")) return;
+      await flushSave();
+      if (expandedSet.has(itemId)) expandedSet.delete(itemId);
+      else expandedSet.add(itemId);
+      renderDrawer();
+      return;
+    }
+
+    if (action === "copy-item") {
+      e.stopPropagation();
+      const item = list[idx];
+      const rawText = (item.body || "").trim();
+      if (!rawText) {
+        onToast(isPrompt ? "Текст промта пуст" : "Текст заметки пуст");
+        return;
+      }
+      const finalText = isPrompt
+        ? compilePromptText(rawText, variableValues.get(item.id) || {})
+        : rawText;
+
+      const ok = await copyToClipboard(finalText);
+      const label = (item.title || "").trim() || `#${idx + 1}`;
+      onToast(
+        ok
+          ? `${isPrompt ? "Промт" : "Заметка"} «${label}» скопирован${isPrompt ? "" : "а"}`
+          : "Не удалось скопировать"
+      );
+      return;
+    }
+
+    if (action === "move-up" && idx > 0) {
+      e.stopPropagation();
+      await flushSave();
+      const next = [...list];
+      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+      await saveImmediate({ [listKey]: next });
+      renderDrawer();
+      return;
+    }
+
+    if (action === "move-down" && idx < list.length - 1) {
+      e.stopPropagation();
+      await flushSave();
+      const next = [...list];
+      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+      await saveImmediate({ [listKey]: next });
+      renderDrawer();
+      return;
+    }
+
+    if (action === "delete-item") {
+      e.stopPropagation();
+      const label = (list[idx].title || "").trim() || `#${idx + 1}`;
+      if (!window.confirm(`Удалить ${isPrompt ? "промт" : "заметку"} «${label}»?`)) return;
+      await flushSave();
+      expandedSet.delete(itemId);
+      const next = list.filter((item) => item.id !== itemId);
+      await saveImmediate({ [listKey]: next });
+      renderDrawer();
+      onToast(isPrompt ? "Промт удалён" : "Заметка удалена");
+    }
+  });
+
+  // =========================================================
+  // Ввод текста с плавным автосохранением без сброса курсора
+  // =========================================================
+  drawerEl.addEventListener("input", (e) => {
+    if (!draft) return;
+    const target = e.target;
+
+    // 1. Заголовок самой карты
+    if (target.id === "insp-node-title") {
+      const val = target.value;
+      const currentCrumb = drawerEl.querySelector(".insp-crumb-current");
+      if (currentCrumb) currentCrumb.textContent = val.trim() || "Без названия";
+      scheduleSave({ title: val.trim() || "Без названия" });
+      return;
+    }
+
+    // 2. Поле «На чём остановился»
+    if (target.id === "insp-status-note") {
+      scheduleSave({ statusNote: target.value });
+      return;
+    }
+
+    // 3. Поля значений переменных {{...}} (хранятся в сессии для быстрой подстановки)
+    if (target.dataset.varPrompt) {
+      const pid = target.dataset.varPrompt;
+      const key = target.dataset.varKey;
+      const stored = variableValues.get(pid) || {};
+      stored[key] = target.value;
+      variableValues.set(pid, stored);
+      return;
+    }
+
+    // 4. Название или текст промта / заметки внутри аккордеона
+    if (target.dataset.itemField) {
+      const { itemField, itemKind, itemId } = target.dataset;
+      const listKey = itemKind === "prompt" ? "prompts" : "notes";
+
+      const nextList = draft[listKey].map((item) =>
+        item.id === itemId ? { ...item, [itemField]: target.value } : item
+      );
+
+      // Живое обновление заголовка в шапке аккордеона без перерисовки всего списка
+      if (itemField === "title") {
+        const displayEl = drawerEl.querySelector(`[data-acc-title-display="${itemId}"]`);
+        if (displayEl) {
+          const clean = target.value.trim();
+          displayEl.textContent =
+            clean || (itemKind === "prompt" ? "Промт без названия" : "Заметка без названия");
+          displayEl.classList.toggle("is-placeholder", !clean);
+        }
+      }
+
+      // Живое обновление окошек {{переменных}} при вводе текста промта
+      if (itemKind === "prompt" && itemField === "body") {
+        const slot = drawerEl.querySelector(`[data-vars-slot="${itemId}"]`);
+        if (slot) {
+          const updatedPrompt = nextList.find((p) => p.id === itemId);
+          slot.innerHTML = renderVarsHtml(updatedPrompt);
+        }
+      }
+
+      scheduleSave({ [listKey]: nextList });
+    }
+  });
+
+  // Смена родительской ветки через выпадающий список
+  drawerEl.addEventListener("change", async (e) => {
+    if (!draft) return;
+    if (e.target.id === "insp-parent-select") {
+      const parentId = e.target.value || null;
+      await saveImmediate({ parentId });
+      renderDrawer();
+      onToast("Связь ветки обновлена");
+    }
+  });
+
+  // Добавление пункта в чек-лист по Enter / кнопке «+»
+  drawerEl.addEventListener("submit", async (e) => {
+    if (!draft || e.target.id !== "insp-check-form") return;
+    e.preventDefault();
+
+    const input = drawerEl.querySelector("#insp-check-input");
+    const text = (input?.value || "").trim();
+    if (!text) return;
+
+    await flushSave();
+    const nextList = [...draft.checklist, { id: generateId("c"), text, done: false }];
+    await saveImmediate({ checklist: nextList });
+    renderDrawer();
+
+    const nextInput = drawerEl.querySelector("#insp-check-input");
+    if (nextInput) nextInput.focus();
+  });
+
+  // Добавление нового #тега по Enter или запятой
+  drawerEl.addEventListener("keydown", async (e) => {
+    if (!draft || e.target.id !== "insp-tag-input") return;
+    if (e.key !== "Enter" && e.key !== ",") return;
+
+    e.preventDefault();
+    const raw = e.target.value.replace(/^#+/, "").trim().toLowerCase();
+    if (!raw) return;
+
+    if (!draft.tags.includes(raw)) {
+      await flushSave();
+      const nextTags = [...draft.tags, raw];
+      await saveImmediate({ tags: nextTags });
+      renderDrawer();
+    } else {
+      e.target.value = "";
+    }
+
+    const tagInput = drawerEl.querySelector("#insp-tag-input");
+    if (tagInput) tagInput.focus();
+  });
+
+  return {
+    sync,
+    close,
+    flushSave
+  };
+}
