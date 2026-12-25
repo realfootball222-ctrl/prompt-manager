@@ -1,6 +1,18 @@
 /* =========================================================
-   Этап 4: Шторка инспектора карты (Промты | Заметки)
+   Шторка инспектора карты (Промты | Заметки) + свайп вниз + бейджи нод
    ========================================================= */
+
+/* Дополнительные стили бейджей для режимов доски (Все | Промты | Заметки) */
+.mini-badge-zero {
+  opacity: 0.52;
+}
+
+.mini-badge-status {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
 .inspector-backdrop {
   position: fixed;
   inset: 0;
@@ -38,10 +50,16 @@
   overflow: hidden;
   transform: translateX(108%);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .inspector-drawer.is-open {
   transform: translateX(0);
+}
+
+/* Во время ручного свайпа вниз отключаем transition, чтобы шторка ехала ровно за пальцем */
+.inspector-drawer.is-swiping {
+  transition: none !important;
 }
 
 /* На десктопе сдвигаем кнопку «Выровнять дерево» влево, чтобы шторка её не перекрывала */
@@ -56,7 +74,7 @@
   }
 }
 
-.insp-handle {
+.insp-handle-zone {
   display: none;
 }
 
@@ -313,6 +331,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 18px 22px;
   display: flex;
   flex-direction: column;
@@ -804,18 +823,27 @@
     transform: translateY(0);
   }
 
-  .insp-handle {
-    display: block;
-    width: 40px;
-    height: 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
-    margin: 9px auto 2px;
+  /* Увеличенная сенсорная зона вокруг верхней полоски для удобного свайпа вниз */
+  .insp-handle-zone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 11px 0 7px;
+    cursor: grab;
+    touch-action: none;
     flex-shrink: 0;
   }
 
+  .insp-handle {
+    display: block;
+    width: 44px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+
   .insp-header {
-    padding: 8px 16px 12px;
+    padding: 4px 16px 12px;
   }
 
   .insp-tabs-wrap {
