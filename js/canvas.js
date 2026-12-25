@@ -1,5 +1,6 @@
 // Движок бесконечной нодовой доски: панорамирование, зум (мышь + мультитач),
-// перетаскивание нод, пунктирные кривые Безье, сворачивание веток и автовыравнивание
+// перетаскивание нод, пунктирные кривые Безье, сворачивание веток,
+// автовыравнивание и плавный перелёт камеры focusNode
 
 const NODE_WIDTH = 228;
 const NODE_HEIGHT_EST = 112;
@@ -14,7 +15,6 @@ function escapeHtml(str = "") {
     .replaceAll('"', "&quot;");
 }
 
-// Проверяет, подходит ли карта под фильтр подсветки (Все | С промтами | С заметками)
 function matchesBoardFilter(node, filter) {
   if (filter === "prompts") {
     return Array.isArray(node.prompts) && node.prompts.length > 0;
@@ -28,14 +28,13 @@ function matchesBoardFilter(node, filter) {
   return true;
 }
 
-// Проверяет, подходит ли карта под строку поиска
 function matchesSearch(node, query) {
   if (!query) return true;
   if ((node.title || "").toLowerCase().includes(query)) return true;
   if ((node.statusNote || "").toLowerCase().includes(query)) return true;
   if (Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase().includes(query))) return true;
-  if (Array.isArray(node.prompts) && node.prompts.some((p) => (p.title + " " + p.body).toLowerCase().includes(query))) return true;
-  if (Array.isArray(node.notes) && node.notes.some((n) => (n.title + " " + n.body).toLowerCase().includes(query))) return true;
+  if (Array.isArray(node.prompts) && node.prompts.some((p) => `${p.title} ${p.body}`.toLowerCase().includes(query))) return true;
+  if (Array.isArray(node.notes) && node.notes.some((n) => `${n.title} ${n.body}`.toLowerCase().includes(query))) return true;
   return false;
 }
 
@@ -54,26 +53,21 @@ export function createBoardCanvas({
   onMoveNodeEnd,
   onAutoLayout
 }) {
-  // Состояние камеры
   const camera = { x: 80, y: 60, zoom: 1 };
 
-  // Последнее состояние данных для перерисовки
   let currentNodes = [];
   let currentFilter = "all";
   let currentSearch = "";
   let selectedId = null;
 
-  // Хранилище DOM-элементов нод и скрытых ID
   const nodeEls = new Map();
   let visibleNodeIds = new Set();
   let hasInitialFit = false;
 
-  // Состояние жестов мыши / тача
   const activePointers = new Map();
-  let dragState = null; // { type: 'pan' | 'node', ... }
-  let pinchState = null; // { startDist, startZoom, startCamX, startCamY, midX, midY }
+  let dragState = null;
+  let pinchState = null;
 
-  // Применить текущую позицию и масштаб камеры к DOM и фоновой сетке
   function applyCamera() {
     world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`;
 
@@ -86,14 +80,13 @@ export function createBoardCanvas({
     }
   }
 
-  // Плавный зум вокруг конкретной точки экрана (курсор мыши или центр вьюпорта)
   function zoomAt(targetZoom, screenX, screenY) {
+    world.classList.remove("is-smooth-cam");
     const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, targetZoom));
     const rect = viewport.getBoundingClientRect();
     const px = screenX - rect.left;
     const py = screenY - rect.top;
 
-    // Сохраняем мировую точку под курсором неподвижной
     const worldX = (px - camera.x) / camera.zoom;
     const worldY = (py - camera.y) / camera.zoom;
 
@@ -103,7 +96,6 @@ export function createBoardCanvas({
     applyCamera();
   }
 
-  // Построение карты детей и списка скрытых узлов (если родитель свёрнут)
   function analyzeHierarchy(nodes) {
     const map = new Map(nodes.map((n) => [n.id, n]));
     const childrenMap = new Map();
@@ -114,12 +106,10 @@ export function createBoardCanvas({
       childrenMap.get(pid).push(node);
     }
 
-    // Сортируем детей внутри каждого уровня по порядку создания (старые слева)
     for (const list of childrenMap.values()) {
       list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     }
 
-    // Считаем общее число потомков для бейджа на кнопке сворачивания
     const descendantsCount = new Map();
     function countDesc(nodeId, visited = new Set()) {
       if (visited.has(nodeId)) return 0;
@@ -136,7 +126,6 @@ export function createBoardCanvas({
       if (!descendantsCount.has(node.id)) countDesc(node.id);
     }
 
-    // Вычисляем скрытые узлы (любой потомок свёрнутого узла)
     const hiddenIds = new Set();
     function markHidden(nodeId, visited = new Set()) {
       if (visited.has(nodeId)) return;
@@ -154,7 +143,6 @@ export function createBoardCanvas({
     return { map, childrenMap, descendantsCount, hiddenIds };
   }
 
-  // Отрисовка пунктирных кривых Безье между всеми видимыми картами
   function renderEdges() {
     const nodesMap = new Map(currentNodes.map((n) => [n.id, n]));
     const paths = [];
@@ -179,7 +167,6 @@ export function createBoardCanvas({
       const cy = parseFloat(childEl.style.top) || 0;
       const cw = childEl.offsetWidth || NODE_WIDTH;
 
-      // Выход из нижнего порта родителя -> вход в верхний порт потомка
       const x1 = px + pw / 2;
       const y1 = py + ph;
       const x2 = cx + cw / 2;
@@ -202,14 +189,12 @@ export function createBoardCanvas({
     edgesSvg.innerHTML = paths.join("");
   }
 
-  // Полная перерисовка карточек и связей на доске
   function render({ nodes, boardFilter, searchQuery, selectedNodeId }) {
     currentNodes = nodes;
     currentFilter = boardFilter || "all";
     currentSearch = searchQuery || "";
     selectedId = selectedNodeId || null;
 
-    // Не мешаем плавному перетаскиванию, если пользователь прямо сейчас двигает ноду
     if (dragState && dragState.type === "node") return;
 
     const hasNodes = nodes.length > 0;
@@ -307,17 +292,14 @@ export function createBoardCanvas({
     nodesLayer.innerHTML = "";
     nodesLayer.appendChild(fragment);
 
-    // Рисуем связи после вставки карточек в DOM, чтобы взять их реальную высоту
     renderEdges();
 
-    // При первом открытии непустой доски автоматически центрируем камеру на дереве
     if (!hasInitialFit && viewport.clientWidth > 0) {
       hasInitialFit = true;
       fitToView();
     }
   }
 
-  // Поместить все видимые карты в центр экрана
   function fitToView() {
     if (nodeEls.size === 0) {
       camera.x = 80;
@@ -355,7 +337,10 @@ export function createBoardCanvas({
     const availW = Math.max(120, rect.width - padX * 2);
     const availH = Math.max(120, rect.height - padTop - padBottom);
 
-    const nextZoom = Math.min(1.08, Math.max(MIN_ZOOM, Math.min(availW / contentW, availH / contentH)));
+    const nextZoom = Math.min(
+      1.08,
+      Math.max(MIN_ZOOM, Math.min(availW / contentW, availH / contentH))
+    );
 
     camera.zoom = nextZoom;
     camera.x = (rect.width - contentW * nextZoom) / 2 - minX * nextZoom;
@@ -363,7 +348,38 @@ export function createBoardCanvas({
     applyCamera();
   }
 
-  // Алгоритм автоматического выравнивания всего дерева без наложений
+  // Плавный перелёт камеры к конкретной карте с импульсной подсветкой
+  function focusNode(nodeId, accountForInspector = false) {
+    const el = nodeEls.get(nodeId);
+    if (!el) return false;
+
+    const rect = viewport.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+
+    const x = parseFloat(el.style.left) || 0;
+    const y = parseFloat(el.style.top) || 0;
+    const w = el.offsetWidth || NODE_WIDTH;
+    const h = el.offsetHeight || NODE_HEIGHT_EST;
+
+    const targetZoom = window.innerWidth <= 768 ? 0.92 : 1.0;
+    // На ноуте с открытой правой шторкой чуть сдвигаем фокус влево
+    const rightReserve = window.innerWidth > 768 && accountForInspector ? 440 : 0;
+
+    camera.zoom = targetZoom;
+    camera.x = (rect.width - rightReserve) / 2 - (x + w / 2) * targetZoom;
+    camera.y = rect.height / 2 - (y + h / 2) * targetZoom;
+
+    world.classList.add("is-smooth-cam");
+    applyCamera();
+    setTimeout(() => world.classList.remove("is-smooth-cam"), 340);
+
+    el.classList.remove("is-pulse");
+    void el.offsetWidth; // Перезапуск CSS-анимации
+    el.classList.add("is-pulse");
+    setTimeout(() => el.classList.remove("is-pulse"), 1550);
+    return true;
+  }
+
   function computeAutoLayout() {
     if (currentNodes.length === 0) return new Map();
 
@@ -426,17 +442,22 @@ export function createBoardCanvas({
   }
 
   // =========================================================
-  // Обработка событий мыши и тача (Pointer Events)
+  // Обработка событий мыши и тача
   // =========================================================
   viewport.addEventListener("pointerdown", (e) => {
-    // Кнопки внутри ноды или на оверлее обрабатываем обычным кликом
-    if (e.target.closest("button") || e.target.closest(".board-overlay-top") || e.target.closest(".board-overlay-bottom-left") || e.target.closest(".board-overlay-bottom-right") || e.target.closest(".board-empty")) {
+    if (
+      e.target.closest("button") ||
+      e.target.closest(".board-overlay-top") ||
+      e.target.closest(".board-overlay-bottom-left") ||
+      e.target.closest(".board-overlay-bottom-right") ||
+      e.target.closest(".board-empty")
+    ) {
       return;
     }
 
+    world.classList.remove("is-smooth-cam");
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Если коснулись двумя пальцами на телефоне — включаем pinch-to-zoom
     if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -460,7 +481,6 @@ export function createBoardCanvas({
 
     const nodeEl = e.target.closest(".canvas-node");
 
-    // Средняя кнопка мыши всегда двигает камеру, даже поверх карточки
     if (nodeEl && e.button !== 1) {
       const nodeId = nodeEl.dataset.nodeId;
       dragState = {
@@ -491,7 +511,6 @@ export function createBoardCanvas({
     if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // Обработка щипка двумя пальцами
     if (pinchState && activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -570,7 +589,6 @@ export function createBoardCanvas({
   window.addEventListener("pointerup", finishPointer);
   window.addEventListener("pointercancel", finishPointer);
 
-  // Зум колёсиком мыши на ноутбуке
   viewport.addEventListener(
     "wheel",
     (e) => {
@@ -581,7 +599,6 @@ export function createBoardCanvas({
     { passive: false }
   );
 
-  // Клики по кнопкам внутри карточек (+, избранное, удаление, сворачивание ветки)
   nodesLayer.addEventListener("click", (e) => {
     const actionBtn = e.target.closest("[data-node-action]");
     if (!actionBtn) return;
@@ -599,12 +616,12 @@ export function createBoardCanvas({
     if (action === "delete" && onDeleteNode) onDeleteNode(nodeId);
   });
 
-  // Инициализация стартового положения камеры
   applyCamera();
 
   return {
     render,
     fitToView,
+    focusNode,
     zoomIn() {
       const rect = viewport.getBoundingClientRect();
       zoomAt(camera.zoom * 1.18, rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -617,7 +634,6 @@ export function createBoardCanvas({
       const positions = computeAutoLayout();
       if (positions.size === 0) return;
 
-      // Мгновенно переставляем на экране, чтобы отклик был моментальным
       for (const [id, pos] of positions.entries()) {
         const el = nodeEls.get(id);
         if (el) {
@@ -633,7 +649,6 @@ export function createBoardCanvas({
       }
     },
     onShowBoard() {
-      // Пересчитываем связи и центрируем при первом показе доски
       requestAnimationFrame(() => {
         renderEdges();
         if (!hasInitialFit && nodeEls.size > 0) {
