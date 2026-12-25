@@ -1,9 +1,21 @@
 {
+  "id": "./",
   "name": "Промт.ИИ — Менеджер промтов",
   "short_name": "Промт.ИИ",
+  "description": "Личный менеджер промтов и заметок с нодовой доской и синхронизацией",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0b0e14",
   "theme_color": "#0b0e14",
-  "lang": "ru"
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
