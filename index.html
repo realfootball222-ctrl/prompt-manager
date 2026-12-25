@@ -13,14 +13,20 @@
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
-  <main class="stage-container">
-    <!-- Экран входа (показывается, пока пользователь не авторизован) -->
-    <section id="auth-view" class="glass-card hidden">
+  <!-- Индикатор стартовой загрузки сессии -->
+  <div id="loader" class="loader-screen">
+    <div class="loader-spinner"></div>
+    <span>Подключение к облаку...</span>
+  </div>
+
+  <!-- Экран входа через Google -->
+  <main id="auth-view" class="auth-screen hidden">
+    <section class="glass-card auth-card">
       <div class="brand-row">
         <span class="brand-badge">&gt;_</span>
         <h1>ПРОМТ.ИИ</h1>
       </div>
-      <p class="subtitle">Личный менеджер промтов и заметок с синхронизацией</p>
+      <p class="subtitle">Личный менеджер промтов и заметок с мгновенной синхронизацией между ноутом и телефоном</p>
 
       <button id="btn-login" class="btn btn-primary" type="button">
         Войти через Google
@@ -28,39 +34,280 @@
 
       <p id="auth-error" class="error-box hidden"></p>
     </section>
-
-    <!-- Экран проверки связи (показывается после успешного входа) -->
-    <section id="app-view" class="glass-card hidden">
-      <div class="brand-row">
-        <span class="brand-badge">&gt;_</span>
-        <h1>ПРОМТ.ИИ</h1>
-      </div>
-
-      <div class="user-card">
-        <img id="user-avatar" class="avatar" src="" alt="Аватар">
-        <div class="user-meta">
-          <div id="user-name" class="user-name">—</div>
-          <div id="user-email" class="user-email">—</div>
-        </div>
-      </div>
-
-      <div class="status-panel">
-        <div class="status-row">
-          <span id="sync-dot" class="dot dot-pending"></span>
-          <span id="sync-text">Проверка связи с Firestore...</span>
-        </div>
-        <div id="sync-details" class="sync-details"></div>
-      </div>
-
-      <div class="actions-row">
-        <button id="btn-ping" class="btn btn-secondary" type="button">Повторить тест БД</button>
-        <button id="btn-logout" class="btn btn-ghost" type="button">Выйти</button>
-      </div>
-    </section>
-
-    <!-- Индикатор начальной загрузки сессии -->
-    <div id="loader" class="loader-text">Подключение к облаку...</div>
   </main>
+
+  <!-- Основная оболочка приложения (показывается после авторизации) -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Левый сайдбар (десктоп) -->
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <span class="brand-badge">&gt;_</span>
+          <span class="brand-title">ПРОМТ.ИИ</span>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Основная навигация">
+          <button class="nav-item" type="button" data-view="board">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="8.5" y="14" width="7" height="7" rx="1.5"/>
+              <path d="M6.5 10v2.5h11V10M12 12.5V14"/>
+            </svg>
+            <span>Доска</span>
+            <span id="nav-count-nodes" class="nav-badge">0</span>
+          </button>
+
+          <button class="nav-item" type="button" data-view="list">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="8" y1="6" x2="21" y2="6"/>
+              <line x1="8" y1="12" x2="21" y2="12"/>
+              <line x1="8" y1="18" x2="21" y2="18"/>
+              <circle cx="4" cy="6" r="1"/>
+              <circle cx="4" cy="12" r="1"/>
+              <circle cx="4" cy="18" r="1"/>
+            </svg>
+            <span>Список</span>
+          </button>
+
+          <button class="nav-item" type="button" data-view="favorites">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+            <span>Избранное</span>
+            <span id="nav-count-fav" class="nav-badge hidden">0</span>
+          </button>
+
+          <button class="nav-item" type="button" data-view="inbox">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
+              <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
+            </svg>
+            <span>Инбокс</span>
+          </button>
+
+          <button class="nav-item" type="button" data-view="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span>Настройки</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sync-pill">
+          <span id="sync-dot" class="dot dot-pending"></span>
+          <span id="sync-label">Подключение...</span>
+        </div>
+
+        <div class="sidebar-user">
+          <img id="user-avatar" class="avatar-sm" src="" alt="Аватар">
+          <span id="user-name" class="sidebar-user-name">—</span>
+          <button id="btn-logout-sidebar" class="icon-btn" type="button" title="Выйти">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Правая рабочая область -->
+    <div class="workspace">
+      <!-- Верхняя панель -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <span id="sync-dot-mobile" class="dot dot-pending mobile-only" title="Статус синхронизации"></span>
+          <h2 id="topbar-title" class="topbar-title">Доска</h2>
+        </div>
+
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input id="global-search" class="search-input" type="search" placeholder="Поиск карт..." autocomplete="off">
+          <kbd class="search-kbd desktop-only">Ctrl+K</kbd>
+        </div>
+
+        <div class="topbar-right">
+          <div class="view-switch desktop-only" role="group" aria-label="Режим отображения">
+            <button class="view-switch-btn" type="button" data-view="board">Граф</button>
+            <button class="view-switch-btn" type="button" data-view="list">Список</button>
+          </div>
+
+          <button id="btn-new-card" class="btn btn-primary btn-sm" type="button">
+            <span>+ Карта</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Контейнер экранов вкладок -->
+      <main class="content-area">
+        <!-- Экран: Доска (на Этапе 2 показывает живые карты-ноды, на Этапе 3 здесь встанет бесконечный граф) -->
+        <section class="view-pane" data-pane="board">
+          <div class="stage-banner">
+            <strong>Этап 2 активен:</strong> живые карты уже синхронизируются в реальном времени. На Этапе 3 это поле станет бесконечной нодовой доской с зумом и пунктирными связями.
+          </div>
+          <div id="board-preview-grid" class="nodes-grid"></div>
+        </section>
+
+        <!-- Экран: Быстрый список -->
+        <section class="view-pane" data-pane="list">
+          <div id="list-container" class="cards-list"></div>
+        </section>
+
+        <!-- Экран: Избранное -->
+        <section class="view-pane" data-pane="favorites">
+          <div id="favorites-container" class="cards-list"></div>
+        </section>
+
+        <!-- Экран: Инбокс -->
+        <section class="view-pane" data-pane="inbox">
+          <div class="empty-state glass-card">
+            <h3>Инбокс черновиков</h3>
+            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно тестировать создание и синхронизацию основных карт.</p>
+          </div>
+        </section>
+
+        <!-- Экран: Настройки -->
+        <section class="view-pane" data-pane="settings">
+          <div class="settings-stack">
+            <div class="glass-card settings-card">
+              <h3>Аккаунт и синхронизация</h3>
+              <div class="user-card">
+                <img id="settings-avatar" class="avatar-md" src="" alt="Аватар">
+                <div class="user-meta">
+                  <div id="settings-name" class="user-name">—</div>
+                  <div id="settings-email" class="user-email">—</div>
+                </div>
+              </div>
+
+              <div class="settings-rows">
+                <div class="settings-row">
+                  <span>Статус облака</span>
+                  <strong id="settings-sync-text">—</strong>
+                </div>
+                <div class="settings-row">
+                  <span>Всего карт в базе</span>
+                  <strong id="settings-nodes-count">0</strong>
+                </div>
+                <div class="settings-row">
+                  <span>Личный UID</span>
+                  <code id="settings-uid" class="uid-code">—</code>
+                </div>
+              </div>
+
+              <button id="btn-logout-settings" class="btn btn-danger-ghost" type="button">
+                Выйти из аккаунта
+              </button>
+            </div>
+
+            <div class="glass-card settings-card">
+              <h3>Бэкап и тема (Этап 6)</h3>
+              <p class="subtitle">Экспорт/импорт всей базы в JSON, смена акцентного цвета и настройка сетки доски добавятся на финальном этапе.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Нижняя панель навигации (S25 Ultra / мобильные экраны) -->
+    <nav class="bottom-nav" aria-label="Мобильная навигация">
+      <button class="bottom-nav-item" type="button" data-view="list">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="8" y1="6" x2="21" y2="6"/>
+          <line x1="8" y1="12" x2="21" y2="12"/>
+          <line x1="8" y1="18" x2="21" y2="18"/>
+          <circle cx="4" cy="6" r="1"/>
+          <circle cx="4" cy="12" r="1"/>
+          <circle cx="4" cy="18" r="1"/>
+        </svg>
+        <span>Список</span>
+      </button>
+
+      <button class="bottom-nav-item" type="button" data-view="board">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+          <rect x="8.5" y="14" width="7" height="7" rx="1.5"/>
+          <path d="M6.5 10v2.5h11V10M12 12.5V14"/>
+        </svg>
+        <span>Доска</span>
+      </button>
+
+      <button class="bottom-nav-item" type="button" data-view="favorites">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+        </svg>
+        <span>Избр.</span>
+      </button>
+
+      <button class="bottom-nav-item" type="button" data-view="inbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
+          <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
+        </svg>
+        <span>Инбокс</span>
+      </button>
+
+      <button class="bottom-nav-item" type="button" data-view="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>Опции</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Модальное окно создания новой карты -->
+  <div id="modal-create-node" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Новая карта</h3>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="Закрыть">&times;</button>
+      </div>
+
+      <form id="form-create-node" class="modal-form">
+        <label class="field">
+          <span>Название карты</span>
+          <input id="input-node-title" class="input" type="text" placeholder="Например: Кухня — Ракурс 01" maxlength="80" required>
+        </label>
+
+        <label class="field">
+          <span>Родительская ветка (откуда идёт пунктир)</span>
+          <select id="select-node-parent" class="input">
+            <option value="">Без родителя (корневая карта)</option>
+          </select>
+        </label>
+
+        <div class="field">
+          <span>Цвет карты</span>
+          <div id="color-picker" class="color-picker">
+            <button class="color-swatch active" type="button" data-color="#f59e0b" style="--swatch: #f59e0b" aria-label="Янтарный"></button>
+            <button class="color-swatch" type="button" data-color="#3b82f6" style="--swatch: #3b82f6" aria-label="Синий"></button>
+            <button class="color-swatch" type="button" data-color="#a855f7" style="--swatch: #a855f7" aria-label="Фиолетовый"></button>
+            <button class="color-swatch" type="button" data-color="#10b981" style="--swatch: #10b981" aria-label="Изумрудный"></button>
+            <button class="color-swatch" type="button" data-color="#f43f5e" style="--swatch: #f43f5e" aria-label="Коралловый"></button>
+            <button class="color-swatch" type="button" data-color="#64748b" style="--swatch: #64748b" aria-label="Графитовый"></button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-modal" class="btn btn-ghost" type="button">Отмена</button>
+          <button class="btn btn-primary" type="submit">Создать карту</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Всплывающее уведомление (тост) -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script type="module" src="./js/app.js"></script>
 </body>
