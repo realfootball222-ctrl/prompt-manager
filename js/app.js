@@ -123,7 +123,6 @@ async function flyToNodeOnBoard(nodeId, openInspector = false) {
   if (openInspector) {
     store.setSelectedNode(nodeId);
   }
-  // Ждём два кадра, чтобы DOM доски пересчитал размеры нод после переключения вкладки
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       boardCanvas.focusNode(nodeId, openInspector);
@@ -152,6 +151,11 @@ const boardCanvas = createBoardCanvas({
   zoomLabel: document.getElementById("zoom-label"),
   onSelectNode: (nodeId) => {
     store.setSelectedNode(nodeId);
+  },
+  onCanvasClick: () => {
+    if (store.getState().selectedNodeId) {
+      inspector.close();
+    }
   },
   onAddChild: (parentId) => {
     openCreateModal(parentId);
@@ -302,7 +306,7 @@ function render(state) {
             : "Создай первую карту кнопкой «+ Карта»."
         );
 
-  // Избранное (тоже с 1-тап копированием промтов)
+  // Избранное
   const filteredFavs = q ? favNodes.filter((n) => matchesNodeQuery(n, q)) : favNodes;
   favoritesContainer.innerHTML =
     filteredFavs.length > 0
@@ -387,7 +391,28 @@ formCreate.addEventListener("submit", async (e) => {
 boardFilterEl.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-filter]");
   if (!btn) return;
-  store.setBoardFilter(btn.dataset.filter);
+  const filter = btn.dataset.filter;
+  store.setBoardFilter(filter);
+
+  // Если подходящих карт пока нет — честно предупреждаем, не гася доску
+  if (filter !== "all") {
+    const nodes = store.getState().nodes;
+    const hasMatch = nodes.some((n) => {
+      if (filter === "prompts") return Array.isArray(n.prompts) && n.prompts.length > 0;
+      const hasStatus = Boolean((n.statusNote || "").trim());
+      const hasChecklist = Array.isArray(n.checklist) && n.checklist.length > 0;
+      const hasNotes = Array.isArray(n.notes) && n.notes.length > 0;
+      return hasStatus || hasChecklist || hasNotes;
+    });
+
+    if (!hasMatch) {
+      showToast(
+        filter === "prompts"
+          ? "Пока нет карт с промтами — добавь промт внутрь карты"
+          : "Пока нет карт с заметками или задачами"
+      );
+    }
+  }
 });
 
 listToolbarEl.addEventListener("click", (e) => {
@@ -407,6 +432,22 @@ btnZoomIn.addEventListener("click", () => boardCanvas.zoomIn());
 btnZoomOut.addEventListener("click", () => boardCanvas.zoomOut());
 btnFitView.addEventListener("click", () => boardCanvas.fitToView());
 btnAutoLayout.addEventListener("click", () => boardCanvas.runAutoLayout());
+
+// Закрытие шторки кликом по пустому фону в режимах «Список» и «Избранное»
+contentArea.addEventListener("click", (e) => {
+  const state = store.getState();
+  if (!state.selectedNodeId || state.activeView === "board") return;
+  if (
+    e.target.closest(".node-card") ||
+    e.target.closest(".list-toolbar") ||
+    e.target.closest("button") ||
+    e.target.closest("input") ||
+    e.target.closest("textarea")
+  ) {
+    return;
+  }
+  inspector.close();
+});
 
 // =========================================================
 // Навигация, клики по карточкам Списка и горячие клавиши
