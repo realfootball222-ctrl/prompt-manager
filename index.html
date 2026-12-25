@@ -7,6 +7,9 @@
   <title>Промт.ИИ — Менеджер промтов</title>
 
   <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -236,9 +239,80 @@
           </div>
         </section>
 
-        <!-- Экран: Настройки -->
+        <!-- Экран: Настройки (Этап 6) -->
         <section class="view-pane" data-pane="settings">
           <div class="settings-stack">
+            <!-- Блок 1: Внешний вид и поведение доски -->
+            <div class="glass-card settings-card">
+              <h3>Интерфейс и доска</h3>
+
+              <div class="setting-control-row">
+                <div class="setting-control-info">
+                  <span class="setting-control-title">Акцентный цвет</span>
+                  <span class="setting-control-desc">Синхронизируется между ноутом и S25 Ultra</span>
+                </div>
+                <div id="settings-accent-picker" class="accent-picker"></div>
+              </div>
+
+              <div class="setting-control-row">
+                <div class="setting-control-info">
+                  <span class="setting-control-title">Привязка к сетке (24 px)</span>
+                  <span class="setting-control-desc">Карты ровно выстраиваются по точкам при перетаскивании</span>
+                </div>
+                <label class="toggle-switch" aria-label="Привязка к сетке">
+                  <input id="toggle-snap-grid" type="checkbox" checked>
+                  <span class="toggle-slider"></span>
+                </label>
+              </div>
+
+              <div class="setting-control-row">
+                <div class="setting-control-info">
+                  <span class="setting-control-title">Стиль связей на доске</span>
+                  <span class="setting-control-desc">Вид кривых линий между родительской и дочерними картами</span>
+                </div>
+                <div id="settings-edge-style" class="segmented-mini" role="group">
+                  <button class="segmented-mini-btn active" type="button" data-edge-style="dashed">Пунктир</button>
+                  <button class="segmented-mini-btn" type="button" data-edge-style="solid">Сплошная</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Блок 2: Резервное копирование JSON -->
+            <div class="glass-card settings-card">
+              <h3>Резервная копия (JSON)</h3>
+              <p class="subtitle">Сохраняй всю базу (карты, промты, чек-листы, заметки и Инбокс) в один файл или восстанавливай из бэкапа.</p>
+
+              <div class="backup-actions">
+                <button id="btn-export-json" class="btn btn-outline-accent" type="button">
+                  Скачать бэкап JSON
+                </button>
+                <button id="btn-import-json" class="btn btn-ghost" type="button">
+                  Импортировать JSON
+                </button>
+                <input id="input-import-json" class="hidden" type="file" accept=".json,application/json">
+              </div>
+            </div>
+
+            <!-- Блок 3: Установка PWA и офлайн-режим -->
+            <div class="glass-card settings-card">
+              <h3>Приложение (PWA) и офлайн</h3>
+
+              <div class="pwa-status-row">
+                <span>Офлайн-кэш оболочки</span>
+                <strong id="pwa-sw-status">Подготовка...</strong>
+              </div>
+
+              <div class="pwa-status-row">
+                <span>Режим запуска</span>
+                <strong id="pwa-display-mode">Браузер</strong>
+              </div>
+
+              <button id="btn-install-pwa" class="btn btn-primary hidden" type="button">
+                Установить приложение на устройство
+              </button>
+            </div>
+
+            <!-- Блок 4: Аккаунт и облако -->
             <div class="glass-card settings-card">
               <h3>Аккаунт и синхронизация</h3>
               <div class="user-card">
@@ -255,8 +329,8 @@
                   <strong id="settings-sync-text">—</strong>
                 </div>
                 <div class="settings-row">
-                  <span>Всего карт в базе</span>
-                  <strong id="settings-nodes-count">0</strong>
+                  <span>Карт / черновиков в Инбоксе</span>
+                  <strong id="settings-nodes-count">0 / 0</strong>
                 </div>
                 <div class="settings-row">
                   <span>Личный UID</span>
@@ -267,11 +341,6 @@
               <button id="btn-logout-settings" class="btn btn-danger-ghost" type="button">
                 Выйти из аккаунта
               </button>
-            </div>
-
-            <div class="glass-card settings-card">
-              <h3>Бэкап и тема (Этап 6)</h3>
-              <p class="subtitle">Экспорт/импорт всей базы в JSON, смена акцентного цвета, привязка к сетке и Service Worker для офлайна добавятся на финальном этапе.</p>
             </div>
           </div>
         </section>
