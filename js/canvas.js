@@ -1,6 +1,6 @@
 // Движок бесконечной нодовой доски: панорамирование, зум (мышь + мультитач),
 // перетаскивание нод, пунктирные кривые Безье, сворачивание веток,
-// автовыравнивание, фокус камеры и закрытие шторки кликом по пустому полю
+// автовыравнивание, фокус камеры и чистый режим отображения бейджей (Все | Промты | Заметки)
 
 const NODE_WIDTH = 228;
 const NODE_HEIGHT_EST = 112;
@@ -15,19 +15,6 @@ function escapeHtml(str = "") {
     .replaceAll('"', "&quot;");
 }
 
-function matchesBoardFilter(node, filter) {
-  if (filter === "prompts") {
-    return Array.isArray(node.prompts) && node.prompts.length > 0;
-  }
-  if (filter === "notes") {
-    const hasStatus = Boolean((node.statusNote || "").trim());
-    const hasChecklist = Array.isArray(node.checklist) && node.checklist.length > 0;
-    const hasNotes = Array.isArray(node.notes) && node.notes.length > 0;
-    return hasStatus || hasChecklist || hasNotes;
-  }
-  return true;
-}
-
 function matchesSearch(node, query) {
   if (!query) return true;
   if ((node.title || "").toLowerCase().includes(query)) return true;
@@ -36,6 +23,42 @@ function matchesSearch(node, query) {
   if (Array.isArray(node.prompts) && node.prompts.some((p) => `${p.title} ${p.body}`.toLowerCase().includes(query))) return true;
   if (Array.isArray(node.notes) && node.notes.some((n) => `${n.title} ${n.body}`.toLowerCase().includes(query))) return true;
   return false;
+}
+
+// Формирует чистый набор бейджей на ноде в зависимости от режима доски (без тускнения карт)
+function renderNodeBadges(node, mode) {
+  const promptsCount = Array.isArray(node.prompts) ? node.prompts.length : 0;
+  const checklist = Array.isArray(node.checklist) ? node.checklist : [];
+  const doneCount = checklist.filter((item) => item.done).length;
+  const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
+  const hasStatus = Boolean((node.statusNote || "").trim());
+
+  if (mode === "prompts") {
+    return `
+      <span class="mini-badge ${promptsCount > 0 ? "mini-badge-prompt" : "mini-badge-zero"}">
+        &lt;/&gt; Промты: ${promptsCount}
+      </span>
+    `;
+  }
+
+  if (mode === "notes") {
+    return `
+      <span class="mini-badge ${checklist.length > 0 ? "mini-badge-note" : "mini-badge-zero"}">
+        Задачи: ${doneCount}/${checklist.length}
+      </span>
+      <span class="mini-badge ${notesCount > 0 ? "mini-badge-note" : "mini-badge-zero"}">
+        Зам: ${notesCount}
+      </span>
+      ${hasStatus ? `<span class="mini-badge mini-badge-status">Статус</span>` : ""}
+    `;
+  }
+
+  // Режим «Все»
+  return `
+    <span class="mini-badge ${promptsCount > 0 ? "mini-badge-prompt" : "mini-badge-zero"}">&lt;/&gt; ${promptsCount}</span>
+    <span class="mini-badge ${checklist.length > 0 ? "mini-badge-note" : "mini-badge-zero"}">${doneCount}/${checklist.length}</span>
+    ${notesCount > 0 ? `<span class="mini-badge mini-badge-note">Зам: ${notesCount}</span>` : ""}
+  `;
 }
 
 export function createBoardCanvas({
@@ -212,13 +235,6 @@ export function createBoardCanvas({
     const { map, childrenMap, descendantsCount, hiddenIds } = analyzeHierarchy(nodes);
     visibleNodeIds = new Set();
 
-    // Проверяем, есть ли вообще совпадения по фильтру, чтобы не приглушать всю доску вхолостую
-    const filterMatchCount =
-      currentFilter === "all"
-        ? nodes.length
-        : nodes.filter((n) => !hiddenIds.has(n.id) && matchesBoardFilter(n, currentFilter)).length;
-    const isFilterActive = currentFilter !== "all" && filterMatchCount > 0;
-
     const fragment = document.createDocumentFragment();
     nodeEls.clear();
 
@@ -230,22 +246,15 @@ export function createBoardCanvas({
       const directChildren = childrenMap.get(node.id) || [];
       const totalDesc = descendantsCount.get(node.id) || 0;
 
-      const promptsCount = Array.isArray(node.prompts) ? node.prompts.length : 0;
-      const checklist = Array.isArray(node.checklist) ? node.checklist : [];
-      const doneCount = checklist.filter((item) => item.done).length;
-      const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
-
-      const isFilterMatch = matchesBoardFilter(node, currentFilter);
+      // Приглушаем карты ТОЛЬКО при активном текстовом поиске
       const isSearchMatch = matchesSearch(node, currentSearch);
-      const isDimmed =
-        (isFilterActive && !isFilterMatch) || (Boolean(currentSearch) && !isSearchMatch);
+      const isDimmed = Boolean(currentSearch) && !isSearchMatch;
       const isHighlighted =
         (Boolean(currentSearch) && isSearchMatch) || (selectedId && node.id === selectedId);
 
       const el = document.createElement("div");
       el.className = "canvas-node";
       if (isDimmed) el.classList.add("is-dimmed");
-      if (isFilterActive && isFilterMatch) el.classList.add("is-filter-match");
       if (isHighlighted) el.classList.add("is-highlighted");
 
       el.dataset.nodeId = node.id;
@@ -281,9 +290,7 @@ export function createBoardCanvas({
         </div>
 
         <div class="canvas-node-badges">
-          <span class="mini-badge mini-badge-prompt">&lt;/&gt; ${promptsCount}</span>
-          <span class="mini-badge mini-badge-note">${doneCount}/${checklist.length}</span>
-          ${notesCount > 0 ? `<span class="mini-badge">Зам: ${notesCount}</span>` : ""}
+          ${renderNodeBadges(node, currentFilter)}
         </div>
 
         ${
@@ -586,7 +593,6 @@ export function createBoardCanvas({
       viewport.classList.remove("is-panning");
       dragState = null;
 
-      // Чистый клик/тап по пустой доске без перетаскивания -> закрываем открытую карту
       if (!wasMoved && button === 0 && onCanvasClick) {
         onCanvasClick();
       }
