@@ -2,10 +2,12 @@ import {
   subscribeNodes,
   subscribeInbox,
   saveNodeDoc,
-  deleteNodeDoc
+  deleteNodeDoc,
+  saveInboxDoc,
+  deleteInboxDoc
 } from "./firebase.js";
 
-// Генерация уникального ID для карт, промтов и заметок
+// Генерация уникального ID для карт, промтов, заметок и черновиков
 export function generateId(prefix = "node") {
   const rand =
     typeof crypto !== "undefined" && crypto.randomUUID
@@ -24,6 +26,8 @@ const state = {
   user: null,
   activeView: getDefaultView(),
   boardFilter: "all", // all | prompts | notes
+  listBranchFilter: "all", // all | rootNodeId
+  listTagFilter: "", // "" | tagName
   nodes: [],
   inbox: [],
   searchQuery: "",
@@ -78,6 +82,16 @@ export const store = {
 
   setBoardFilter(filter) {
     state.boardFilter = filter;
+    notify();
+  },
+
+  setListBranchFilter(rootId) {
+    state.listBranchFilter = rootId || "all";
+    notify();
+  },
+
+  setListTagFilter(tag) {
+    state.listTagFilter = state.listTagFilter === tag ? "" : tag;
     notify();
   },
 
@@ -143,6 +157,8 @@ export const store = {
     state.inbox = [];
     state.selectedNodeId = null;
     state.searchQuery = "";
+    state.listBranchFilter = "all";
+    state.listTagFilter = "";
     notify();
   },
 
@@ -156,15 +172,16 @@ export const store = {
 
     let position;
     if (parent) {
-      // Ставим дочерние карты веером под родителем
       const offsetStep = 264;
-      const spread = siblingIndex === 0 ? 0 : Math.ceil(siblingIndex / 2) * offsetStep * (siblingIndex % 2 === 1 ? 1 : -1);
+      const spread =
+        siblingIndex === 0
+          ? 0
+          : Math.ceil(siblingIndex / 2) * offsetStep * (siblingIndex % 2 === 1 ? 1 : -1);
       position = {
         x: Math.round((parent.position?.x ?? 200) + spread),
         y: Math.round((parent.position?.y ?? 100) + 180)
       };
     } else {
-      // Корневые карты ставим в ряд сверху
       const maxX = siblings.reduce((acc, n) => Math.max(acc, n.position?.x ?? 0), -180);
       position = {
         x: siblings.length === 0 ? 220 : Math.round(maxX + 300),
@@ -192,7 +209,6 @@ export const store = {
       updatedAt: now
     };
 
-    // Если родитель был свёрнут — автоматически раскрываем ветку, чтобы новая карта была видна
     if (parent && parent.isCollapsed) {
       await this.updateNode(parent.id, { isCollapsed: false });
     }
@@ -222,7 +238,7 @@ export const store = {
     if (!existing) return;
 
     const rounded = { x: Math.round(position.x), y: Math.round(position.y) };
-    existing.position = rounded; // Сразу фиксируем локально, чтобы не было рывка до ответа сервера
+    existing.position = rounded;
 
     await saveNodeDoc(state.user.uid, {
       id: nodeId,
@@ -255,6 +271,37 @@ export const store = {
     await Promise.all(tasks);
   },
 
+  // Автоматически разворачиваем свёрнутых предков, чтобы дочерняя карта стала видна на доске
+  async expandAncestors(nodeId) {
+    if (!state.user) return false;
+    const map = new Map(state.nodes.map((n) => [n.id, n]));
+    const visited = new Set([nodeId]);
+    let cur = map.get(nodeId);
+    const toExpand = [];
+
+    while (cur && cur.parentId && !visited.has(cur.parentId)) {
+      visited.add(cur.parentId);
+      const parent = map.get(cur.parentId);
+      if (!parent) break;
+      if (parent.isCollapsed) {
+        parent.isCollapsed = false;
+        toExpand.push(parent.id);
+      }
+      cur = parent;
+    }
+
+    if (toExpand.length === 0) return false;
+
+    notify();
+    const now = Date.now();
+    await Promise.all(
+      toExpand.map((id) =>
+        saveNodeDoc(state.user.uid, { id, isCollapsed: false, updatedAt: now })
+      )
+    );
+    return true;
+  },
+
   async toggleFavorite(nodeId) {
     const existing = state.nodes.find((n) => n.id === nodeId);
     if (!existing) return;
@@ -283,5 +330,73 @@ export const store = {
     }
 
     await deleteNodeDoc(state.user.uid, nodeId);
+  },
+
+  // =========================================================
+  // Операции с Инбоксом (быстрые черновики вне дерева)
+  // =========================================================
+  async createInboxItem({ title = "", body = "" }) {
+    if (!state.user) return null;
+    const cleanTitle = title.trim();
+    const cleanBody = body.trim();
+    if (!cleanTitle && !cleanBody) return null;
+
+    const now = Date.now();
+    const item = {
+      id: generateId("inb"),
+      title: cleanTitle || "Быстрая заметка",
+      body: cleanBody,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    await saveInboxDoc(state.user.uid, item);
+    return item;
+  },
+
+  async updateInboxItem(itemId, patch) {
+    if (!state.user) return;
+    const existing = state.inbox.find((i) => i.id === itemId);
+    if (!existing) return;
+
+    await saveInboxDoc(state.user.uid, {
+      ...existing,
+      ...patch,
+      updatedAt: Date.now()
+    });
+  },
+
+  async removeInboxItem(itemId) {
+    if (!state.user) return;
+    await deleteInboxDoc(state.user.uid, itemId);
+  },
+
+  // Перенос черновика из Инбокса в выбранную карту (как новый промт или как заметку)
+  async moveInboxToNode(inboxId, targetNodeId, kind = "prompt") {
+    if (!state.user) return false;
+    const draftItem = state.inbox.find((i) => i.id === inboxId);
+    const targetNode = state.nodes.find((n) => n.id === targetNodeId);
+    if (!draftItem || !targetNode) return false;
+
+    const isPrompt = kind === "prompt";
+    const fieldKey = isPrompt ? "prompts" : "notes";
+    const existingList = Array.isArray(targetNode[fieldKey]) ? targetNode[fieldKey] : [];
+
+    const entry = {
+      id: generateId(isPrompt ? "p" : "n"),
+      title: (draftItem.title || "").trim() || (isPrompt ? "Из Инбокса" : "Заметка из Инбокса"),
+      body: (draftItem.body || "").trim()
+    };
+
+    // Сначала сохраняем в карту, и только после успеха удаляем из Инбокса
+    await saveNodeDoc(state.user.uid, {
+      ...targetNode,
+      [fieldKey]: [...existingList, entry],
+      defaultTab: isPrompt ? "prompts" : "notes",
+      updatedAt: Date.now()
+    });
+
+    await deleteInboxDoc(state.user.uid, inboxId);
+    return true;
   }
 };
