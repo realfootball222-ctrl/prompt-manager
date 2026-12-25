@@ -391,28 +391,7 @@ formCreate.addEventListener("submit", async (e) => {
 boardFilterEl.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-filter]");
   if (!btn) return;
-  const filter = btn.dataset.filter;
-  store.setBoardFilter(filter);
-
-  // Если подходящих карт пока нет — честно предупреждаем, не гася доску
-  if (filter !== "all") {
-    const nodes = store.getState().nodes;
-    const hasMatch = nodes.some((n) => {
-      if (filter === "prompts") return Array.isArray(n.prompts) && n.prompts.length > 0;
-      const hasStatus = Boolean((n.statusNote || "").trim());
-      const hasChecklist = Array.isArray(n.checklist) && n.checklist.length > 0;
-      const hasNotes = Array.isArray(n.notes) && n.notes.length > 0;
-      return hasStatus || hasChecklist || hasNotes;
-    });
-
-    if (!hasMatch) {
-      showToast(
-        filter === "prompts"
-          ? "Пока нет карт с промтами — добавь промт внутрь карты"
-          : "Пока нет карт с заметками или задачами"
-      );
-    }
-  }
+  store.setBoardFilter(btn.dataset.filter);
 });
 
 listToolbarEl.addEventListener("click", (e) => {
