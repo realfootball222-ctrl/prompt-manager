@@ -1,70 +1,334 @@
-import {
-  loginWithGoogle,
-  logoutUser,
-  subscribeAuth,
-  testFirestoreSync
-} from "./firebase.js";
+import { loginWithGoogle, logoutUser, subscribeAuth } from "./firebase.js";
+import { store } from "./store.js";
 
-// Элементы интерфейса
+// Названия разделов для верхней шапки
+const VIEW_TITLES = {
+  board: "Доска",
+  list: "Список карт",
+  favorites: "Избранное",
+  inbox: "Инбокс",
+  settings: "Настройки"
+};
+
+// Элементы экранов
 const loaderEl = document.getElementById("loader");
 const authView = document.getElementById("auth-view");
-const appView = document.getElementById("app-view");
+const appShell = document.getElementById("app-shell");
 const authErrorEl = document.getElementById("auth-error");
 
 const btnLogin = document.getElementById("btn-login");
-const btnLogout = document.getElementById("btn-logout");
-const btnPing = document.getElementById("btn-ping");
+const btnLogoutSidebar = document.getElementById("btn-logout-sidebar");
+const btnLogoutSettings = document.getElementById("btn-logout-settings");
+const btnNewCard = document.getElementById("btn-new-card");
+
+// Элементы навигации и шапки
+const topbarTitle = document.getElementById("topbar-title");
+const searchInput = document.getElementById("global-search");
+const navCountNodes = document.getElementById("nav-count-nodes");
+const navCountFav = document.getElementById("nav-count-fav");
+
+const syncDot = document.getElementById("sync-dot");
+const syncDotMobile = document.getElementById("sync-dot-mobile");
+const syncLabel = document.getElementById("sync-label");
 
 const userAvatar = document.getElementById("user-avatar");
 const userName = document.getElementById("user-name");
-const userEmail = document.getElementById("user-email");
 
-const syncDot = document.getElementById("sync-dot");
-const syncText = document.getElementById("sync-text");
-const syncDetails = document.getElementById("sync-details");
+// Контейнеры списков и настроек
+const boardPreviewGrid = document.getElementById("board-preview-grid");
+const listContainer = document.getElementById("list-container");
+const favoritesContainer = document.getElementById("favorites-container");
 
-let currentUser = null;
+const settingsAvatar = document.getElementById("settings-avatar");
+const settingsName = document.getElementById("settings-name");
+const settingsEmail = document.getElementById("settings-email");
+const settingsUid = document.getElementById("settings-uid");
+const settingsSyncText = document.getElementById("settings-sync-text");
+const settingsNodesCount = document.getElementById("settings-nodes-count");
 
-// Показать ошибку на экране входа
-function showAuthError(message) {
-  authErrorEl.textContent = message;
-  authErrorEl.classList.remove("hidden");
+// Элементы модального окна создания карты
+const modalCreate = document.getElementById("modal-create-node");
+const formCreate = document.getElementById("form-create-node");
+const inputTitle = document.getElementById("input-node-title");
+const selectParent = document.getElementById("select-node-parent");
+const colorPicker = document.getElementById("color-picker");
+const btnCloseModal = document.getElementById("btn-close-modal");
+const btnCancelModal = document.getElementById("btn-cancel-modal");
+
+const toastEl = document.getElementById("toast");
+
+let selectedColor = "#f59e0b";
+let toastTimer = null;
+
+// Защита от вставки случайного HTML в пользовательских текстах
+function escapeHtml(str = "") {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
-// Обновить индикатор статуса БД
-function setSyncStatus(state, title, details = "") {
-  syncDot.className = `dot dot-${state}`; // pending | ok | err
-  syncText.textContent = title;
-  syncDetails.textContent = details;
+// Показать короткое всплывающее уведомление
+function showToast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.add("hidden");
+  }, 2400);
 }
 
-// Проверка реальной записи и чтения в Firestore
-async function runConnectionTest(uid) {
-  setSyncStatus("pending", "Проверка связи с Firestore...", "Пробуем записать и прочитать тестовый документ");
+// Построить HTML-разметку одной карты
+function renderNodeCard(node, nodesMap) {
+  const parent = node.parentId ? nodesMap.get(node.parentId) : null;
+  const promptsCount = Array.isArray(node.prompts) ? node.prompts.length : 0;
+  const checklist = Array.isArray(node.checklist) ? node.checklist : [];
+  const doneCount = checklist.filter((item) => item.done).length;
+  const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
+
+  return `
+    <article class="node-card" data-node-id="${escapeHtml(node.id)}" style="--card-color: ${escapeHtml(node.color || "#f59e0b")}">
+      <div class="node-card-head">
+        <div>
+          ${
+            parent
+              ? `<div class="node-parent-chip">↳ ${escapeHtml(parent.title)}</div>`
+              : `<div class="node-parent-chip">Корневая ветка</div>`
+          }
+          <h3 class="node-card-title">${escapeHtml(node.title)}</h3>
+        </div>
+
+        <div class="node-card-actions">
+          <button
+            class="icon-btn ${node.isFavorite ? "fav-active" : ""}"
+            type="button"
+            data-action="favorite"
+            data-id="${escapeHtml(node.id)}"
+            title="В избранное"
+          >
+            <svg viewBox="0 0 24 24" fill="${node.isFavorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+          </button>
+
+          <button
+            class="icon-btn danger-hover"
+            type="button"
+            data-action="delete"
+            data-id="${escapeHtml(node.id)}"
+            title="Удалить карту"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+              <path d="M10 11v6M14 11v6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="node-card-footer">
+        <span class="mini-badge mini-badge-prompt">&lt;/&gt; ${promptsCount}</span>
+        <span class="mini-badge mini-badge-note">Задачи: ${doneCount}/${checklist.length}</span>
+        ${notesCount > 0 ? `<span class="mini-badge">Заметок: ${notesCount}</span>` : ""}
+      </div>
+    </article>
+  `;
+}
+
+// Заглушка для пустого списка
+function renderEmpty(title, subtitle) {
+  return `
+    <div class="empty-state glass-card">
+      <h3>${escapeHtml(title)}</h3>
+      <p>${escapeHtml(subtitle)}</p>
+    </div>
+  `;
+}
+
+// Главная функция перерисовки интерфейса при любом изменении в store
+function render(state) {
+  // 1. Активные кнопки навигации и вкладки
+  topbarTitle.textContent = VIEW_TITLES[state.activeView] || "Промт.ИИ";
+
+  document.querySelectorAll("[data-view]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === state.activeView);
+  });
+
+  document.querySelectorAll(".view-pane").forEach((pane) => {
+    pane.classList.toggle("active", pane.dataset.pane === state.activeView);
+  });
+
+  // 2. Индикатор синхронизации
+  syncDot.className = `dot dot-${state.syncStatus}`;
+  syncDotMobile.className = `dot dot-${state.syncStatus} mobile-only`;
+  syncLabel.textContent = state.syncLabel;
+  settingsSyncText.textContent = state.syncLabel;
+
+  // 3. Счётчики
+  const favNodes = state.nodes.filter((n) => n.isFavorite);
+  navCountNodes.textContent = String(state.nodes.length);
+  settingsNodesCount.textContent = String(state.nodes.length);
+
+  navCountFav.textContent = String(favNodes.length);
+  navCountFav.classList.toggle("hidden", favNodes.length === 0);
+
+  // 4. Фильтрация карт по поиску
+  const q = state.searchQuery;
+  const filteredNodes = q
+    ? state.nodes.filter((n) => (n.title || "").toLowerCase().includes(q))
+    : state.nodes;
+
+  const nodesMap = new Map(state.nodes.map((n) => [n.id, n]));
+
+  // 5. Отрисовка «Доски» (предпросмотр Этапа 2)
+  boardPreviewGrid.innerHTML =
+    filteredNodes.length > 0
+      ? filteredNodes.map((n) => renderNodeCard(n, nodesMap)).join("")
+      : renderEmpty(
+          q ? "Ничего не найдено" : "На доске пока пусто",
+          q
+            ? "Попробуй другой запрос в поиске."
+            : "Нажми «+ Карта» сверху, чтобы создать первую ветку (например: Проекты) и проверить синхронизацию между ноутом и S25 Ultra."
+        );
+
+  // 6. Отрисовка «Списка»
+  listContainer.innerHTML =
+    filteredNodes.length > 0
+      ? filteredNodes.map((n) => renderNodeCard(n, nodesMap)).join("")
+      : renderEmpty(
+          q ? "Ничего не найдено" : "Список карт пуст",
+          q ? "Попробуй очистить поиск." : "Создай первую карту кнопкой «+ Карта»."
+        );
+
+  // 7. Отрисовка «Избранного»
+  const filteredFavs = q
+    ? favNodes.filter((n) => (n.title || "").toLowerCase().includes(q))
+    : favNodes;
+
+  favoritesContainer.innerHTML =
+    filteredFavs.length > 0
+      ? filteredFavs.map((n) => renderNodeCard(n, nodesMap)).join("")
+      : renderEmpty(
+          "В избранном пусто",
+          "Нажми на звёздочку у любой карты, чтобы закрепить быстрый доступ к ней здесь."
+        );
+}
+
+// =========================================================
+// Модальное окно создания карты
+// =========================================================
+function openCreateModal() {
+  const { nodes } = store.getState();
+
+  // Наполняем список возможных родительских веток
+  const optionsHtml = ['<option value="">Без родителя (корневая карта)</option>'];
+  const sorted = [...nodes].sort((a, b) => a.title.localeCompare(b.title, "ru"));
+  for (const node of sorted) {
+    optionsHtml.push(`<option value="${escapeHtml(node.id)}">${escapeHtml(node.title)}</option>`);
+  }
+  selectParent.innerHTML = optionsHtml.join("");
+
+  inputTitle.value = "";
+  modalCreate.classList.remove("hidden");
+  setTimeout(() => inputTitle.focus(), 40);
+}
+
+function closeCreateModal() {
+  modalCreate.classList.add("hidden");
+}
+
+btnNewCard.addEventListener("click", openCreateModal);
+btnCloseModal.addEventListener("click", closeCreateModal);
+btnCancelModal.addEventListener("click", closeCreateModal);
+
+modalCreate.addEventListener("click", (e) => {
+  if (e.target === modalCreate) closeCreateModal();
+});
+
+// Выбор цвета в модальном окне
+colorPicker.addEventListener("click", (e) => {
+  const swatch = e.target.closest(".color-swatch");
+  if (!swatch) return;
+  selectedColor = swatch.dataset.color;
+  colorPicker.querySelectorAll(".color-swatch").forEach((el) => {
+    el.classList.toggle("active", el === swatch);
+  });
+});
+
+// Отправка формы создания карты
+formCreate.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const title = inputTitle.value.trim();
+  if (!title) return;
+
+  const parentId = selectParent.value || null;
+  closeCreateModal();
 
   try {
-    const data = await testFirestoreSync(uid);
-    const timeStr = new Date(data.lastPing).toLocaleTimeString("ru-RU");
-    setSyncStatus(
-      "ok",
-      "Синхронизация: OK",
-      `Запись и чтение в users/${uid.slice(0, 8)}... прошли успешно (${timeStr})`
-    );
+    await store.createNode({ title, color: selectedColor, parentId });
+    showToast(`Карта «${title}» создана`);
   } catch (err) {
-    console.error("Ошибка Firestore:", err);
-    if (err.code === "permission-denied") {
-      setSyncStatus(
-        "err",
-        "Доступ запрещён (Security Rules)",
-        "База отклонила запрос. Проверь, совпадает ли твой Gmail в правилах Firestore Rules."
-      );
-    } else {
-      setSyncStatus("err", "Ошибка подключения к БД", `${err.code || ""}: ${err.message}`);
-    }
+    console.error("Ошибка создания карты:", err);
+    showToast("Не удалось сохранить карту");
   }
-}
+});
 
-// Кнопка входа
+// =========================================================
+// Навигация, поиск и действия с карточками
+// =========================================================
+document.addEventListener("click", async (e) => {
+  // Переключение вкладок (сайдбар, топбар, нижнее меню)
+  const navBtn = e.target.closest("[data-view]");
+  if (navBtn) {
+    store.setView(navBtn.dataset.view);
+    return;
+  }
+
+  // Действия на кнопках внутри карточки (избранное / удаление)
+  const actionBtn = e.target.closest("[data-action]");
+  if (actionBtn) {
+    e.stopPropagation();
+    const { action, id } = actionBtn.dataset;
+
+    if (action === "favorite") {
+      await store.toggleFavorite(id);
+    } else if (action === "delete") {
+      const node = store.getState().nodes.find((n) => n.id === id);
+      const ok = window.confirm(`Удалить карту «${node?.title || ""}»?`);
+      if (ok) {
+        await store.removeNode(id);
+        showToast("Карта удалена");
+      }
+    }
+    return;
+  }
+
+  // Клик по самой карте (инспектор подключим на Этапе 4)
+  const card = e.target.closest(".node-card");
+  if (card) {
+    showToast("Шторку промтов и заметок подключим на Этапе 4");
+  }
+});
+
+// Поиск в реальном времени и горячая клавиша Ctrl+K / Escape
+searchInput.addEventListener("input", (e) => {
+  store.setSearchQuery(e.target.value);
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    searchInput.focus();
+  } else if (e.key === "Escape" && !modalCreate.classList.contains("hidden")) {
+    closeCreateModal();
+  }
+});
+
+// =========================================================
+// Авторизация через Google
+// =========================================================
 btnLogin.addEventListener("click", async () => {
   authErrorEl.classList.add("hidden");
   btnLogin.disabled = true;
@@ -73,51 +337,48 @@ btnLogin.addEventListener("click", async () => {
   try {
     await loginWithGoogle();
   } catch (err) {
-    console.error("Ошибка авторизации:", err);
-    if (err.code === "auth/unauthorized-domain") {
-      showAuthError("Домен не добавлен в Firebase! Зайди в Authentication → Settings → Authorized domains и добавь свой домен github.io.");
-    } else if (err.code === "auth/popup-closed-by-user") {
-      showAuthError("Окно входа было закрыто до завершения авторизации.");
-    } else {
-      showAuthError(`Ошибка входа: ${err.code || err.message}`);
-    }
+    console.error("Ошибка входа:", err);
+    authErrorEl.textContent = `Ошибка входа: ${err.code || err.message}`;
+    authErrorEl.classList.remove("hidden");
   } finally {
     btnLogin.disabled = false;
     btnLogin.textContent = "Войти через Google";
   }
 });
 
-// Кнопка повторного теста БД
-btnPing.addEventListener("click", () => {
-  if (currentUser) {
-    runConnectionTest(currentUser.uid);
-  }
-});
-
-// Кнопка выхода
-btnLogout.addEventListener("click", async () => {
+async function handleLogout() {
   await logoutUser();
-});
+}
 
-// Отслеживаем состояние сессии пользователя
+btnLogoutSidebar.addEventListener("click", handleLogout);
+btnLogoutSettings.addEventListener("click", handleLogout);
+
+// Подписываем рендер на изменения store
+store.subscribe(render);
+
+// Отслеживаем смену авторизации
 subscribeAuth((user) => {
   loaderEl.classList.add("hidden");
-  currentUser = user;
 
   if (user) {
-    // Пользователь вошёл
     authView.classList.add("hidden");
-    appView.classList.remove("hidden");
+    appShell.classList.remove("hidden");
 
-    userAvatar.src = user.photoURL || "";
-    userAvatar.classList.toggle("hidden", !user.photoURL);
+    const avatarSrc = user.photoURL || "";
+    userAvatar.src = avatarSrc;
+    settingsAvatar.src = avatarSrc;
+    userAvatar.classList.toggle("hidden", !avatarSrc);
+    settingsAvatar.classList.toggle("hidden", !avatarSrc);
+
     userName.textContent = user.displayName || "Пользователь";
-    userEmail.textContent = user.email || "";
+    settingsName.textContent = user.displayName || "Пользователь";
+    settingsEmail.textContent = user.email || "";
+    settingsUid.textContent = `${user.uid.slice(0, 10)}...`;
 
-    runConnectionTest(user.uid);
+    store.startSync(user);
   } else {
-    // Пользователь не вошёл
-    appView.classList.add("hidden");
+    store.stopSync();
+    appShell.classList.add("hidden");
     authView.classList.remove("hidden");
   }
 });
