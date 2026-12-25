@@ -12,6 +12,7 @@ import {
   createGlobalSearch,
   createInboxController
 } from "./features.js";
+import { createSettingsController } from "./settings.js";
 
 const VIEW_TITLES = {
   board: "Доска",
@@ -61,6 +62,10 @@ const settingsUid = document.getElementById("settings-uid");
 const settingsSyncText = document.getElementById("settings-sync-text");
 const settingsNodesCount = document.getElementById("settings-nodes-count");
 
+const pwaSwStatus = document.getElementById("pwa-sw-status");
+const pwaDisplayMode = document.getElementById("pwa-display-mode");
+const btnInstallPwa = document.getElementById("btn-install-pwa");
+
 // Элементы управления доской
 const boardFilterEl = document.getElementById("board-filter");
 const btnZoomIn = document.getElementById("btn-zoom-in");
@@ -83,6 +88,7 @@ const toastEl = document.getElementById("toast");
 let selectedColor = "#f59e0b";
 let toastTimer = null;
 let prevView = null;
+let deferredInstallPrompt = null;
 
 function showToast(message) {
   toastEl.textContent = message;
@@ -90,7 +96,7 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     toastEl.classList.add("hidden");
-  }, 2400);
+  }, 2500);
 }
 
 function setModalColor(color) {
@@ -178,6 +184,24 @@ const boardCanvas = createBoardCanvas({
   }
 });
 
+// Инициализация Настроек и бэкапа JSON (Этап 6)
+const settingsCtrl = createSettingsController({
+  accentPickerEl: document.getElementById("settings-accent-picker"),
+  snapToggleEl: document.getElementById("toggle-snap-grid"),
+  edgeStyleSwitchEl: document.getElementById("settings-edge-style"),
+  btnExportEl: document.getElementById("btn-export-json"),
+  btnImportEl: document.getElementById("btn-import-json"),
+  fileImportInputEl: document.getElementById("input-import-json"),
+  getState: () => store.getState(),
+  onConfigChange: (cfg) => {
+    boardCanvas.setOptions(cfg);
+  },
+  onToast: (msg) => showToast(msg)
+});
+
+// Сразу применяем сохранённые настройки сетки и линий к доске
+boardCanvas.setOptions(settingsCtrl.getConfig());
+
 // Инициализация глобального поиска (Ctrl+K)
 const globalSearch = createGlobalSearch({
   inputEl: searchInput,
@@ -251,7 +275,7 @@ function render(state) {
   const inboxCount = (state.inbox || []).length;
 
   navCountNodes.textContent = String(state.nodes.length);
-  settingsNodesCount.textContent = String(state.nodes.length);
+  settingsNodesCount.textContent = `${state.nodes.length} / ${inboxCount}`;
 
   navCountFav.textContent = String(favNodes.length);
   navCountFav.classList.toggle("hidden", favNodes.length === 0);
@@ -412,7 +436,6 @@ btnZoomOut.addEventListener("click", () => boardCanvas.zoomOut());
 btnFitView.addEventListener("click", () => boardCanvas.fitToView());
 btnAutoLayout.addEventListener("click", () => boardCanvas.runAutoLayout());
 
-// Закрытие шторки кликом по пустому фону в режимах «Список» и «Избранное»
 contentArea.addEventListener("click", (e) => {
   const state = store.getState();
   if (!state.selectedNodeId || state.activeView === "board") return;
@@ -499,6 +522,75 @@ document.addEventListener("keydown", (e) => {
 });
 
 // =========================================================
+// Регистрация Service Worker и кнопка установки PWA (Этап 6)
+// =========================================================
+function initPwa() {
+  const isStandalone =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
+
+  if (pwaDisplayMode) {
+    pwaDisplayMode.textContent = isStandalone ? "Установлено (PWA)" : "Браузер";
+  }
+
+  // Перехватываем системное предложение установки PWA, чтобы показать нашу кнопку в Настройках
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (btnInstallPwa && !isStandalone) {
+      btnInstallPwa.classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    if (btnInstallPwa) btnInstallPwa.classList.add("hidden");
+    if (pwaDisplayMode) pwaDisplayMode.textContent = "Установлено (PWA)";
+    showToast("Приложение установлено!");
+  });
+
+  if (btnInstallPwa) {
+    btnInstallPwa.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      if (outcome === "accepted") {
+        btnInstallPwa.classList.add("hidden");
+      }
+      deferredInstallPrompt = null;
+    });
+  }
+
+  // Регистрируем Service Worker для офлайн-работы
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", async () => {
+      try {
+        const reg = await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+        if (pwaSwStatus) {
+          pwaSwStatus.textContent = reg.active ? "Активен (готов к офлайну)" : "Кэшируется...";
+        }
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "activated" && pwaSwStatus) {
+              pwaSwStatus.textContent = "Активен (готов к офлайну)";
+            }
+          });
+        });
+      } catch (err) {
+        console.error("Ошибка регистрации Service Worker:", err);
+        if (pwaSwStatus) pwaSwStatus.textContent = "Ошибка кэша";
+      }
+    });
+  } else if (pwaSwStatus) {
+    pwaSwStatus.textContent = "Не поддерживается";
+  }
+}
+
+initPwa();
+
+// =========================================================
 // Авторизация
 // =========================================================
 btnLogin.addEventListener("click", async () => {
@@ -520,6 +612,7 @@ btnLogin.addEventListener("click", async () => {
 
 async function handleLogout() {
   await inspector.flushSave();
+  settingsCtrl.stopSync();
   await logoutUser();
 }
 
@@ -547,7 +640,9 @@ subscribeAuth((user) => {
     settingsUid.textContent = `${user.uid.slice(0, 10)}...`;
 
     store.startSync(user);
+    settingsCtrl.startSync(user.uid);
   } else {
+    settingsCtrl.stopSync();
     store.stopSync();
     appShell.classList.add("hidden");
     authView.classList.remove("hidden");
