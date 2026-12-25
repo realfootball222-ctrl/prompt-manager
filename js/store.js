@@ -23,6 +23,7 @@ function getDefaultView() {
 const state = {
   user: null,
   activeView: getDefaultView(),
+  boardFilter: "all", // all | prompts | notes
   nodes: [],
   inbox: [],
   searchQuery: "",
@@ -36,12 +37,10 @@ let unsubNodes = null;
 let unsubInbox = null;
 let lastMeta = { fromCache: true, hasPendingWrites: false };
 
-// Оповестить интерфейс об изменении состояния
 function notify() {
   listeners.forEach((fn) => fn(state));
 }
 
-// Расчёт актуального статуса синхронизации с учётом сети и кэша Firestore
 function refreshSyncBadge() {
   if (!navigator.onLine) {
     state.syncStatus = "offline";
@@ -77,12 +76,22 @@ export const store = {
     notify();
   },
 
+  setBoardFilter(filter) {
+    state.boardFilter = filter;
+    notify();
+  },
+
   setSearchQuery(query) {
     state.searchQuery = query.trim().toLowerCase();
     notify();
   },
 
-  // Запуск живой синхронизации после входа в Google
+  setSelectedNode(nodeId) {
+    state.selectedNodeId = nodeId;
+    notify();
+  },
+
+  // Запуск живой синхронизации после входа
   startSync(user) {
     this.stopSync();
     state.user = user;
@@ -120,7 +129,6 @@ export const store = {
     );
   },
 
-  // Очистка подписок при выходе из аккаунта
   stopSync() {
     if (unsubNodes) {
       unsubNodes();
@@ -138,22 +146,31 @@ export const store = {
     notify();
   },
 
-  // Создание новой карты по утверждённой схеме данных
+  // Создание новой карты с аккуратным позиционированием относительно родителя
   async createNode({ title, color = "#f59e0b", parentId = null }) {
     if (!state.user) return null;
 
-    // Рассчитываем стартовые координаты для будущего графа, чтобы карты не ложились в одну точку
     const parent = parentId ? state.nodes.find((n) => n.id === parentId) : null;
-    const siblingCount = state.nodes.filter((n) => (n.parentId || null) === parentId).length;
-    const position = parent
-      ? {
-          x: (parent.position?.x || 120) + (siblingCount - 1) * 240,
-          y: (parent.position?.y || 120) + 170
-        }
-      : {
-          x: 140 + siblingCount * 260,
-          y: 100
-        };
+    const siblings = state.nodes.filter((n) => (n.parentId || null) === parentId);
+    const siblingIndex = siblings.length;
+
+    let position;
+    if (parent) {
+      // Ставим дочерние карты веером под родителем
+      const offsetStep = 264;
+      const spread = siblingIndex === 0 ? 0 : Math.ceil(siblingIndex / 2) * offsetStep * (siblingIndex % 2 === 1 ? 1 : -1);
+      position = {
+        x: Math.round((parent.position?.x ?? 200) + spread),
+        y: Math.round((parent.position?.y ?? 100) + 180)
+      };
+    } else {
+      // Корневые карты ставим в ряд сверху
+      const maxX = siblings.reduce((acc, n) => Math.max(acc, n.position?.x ?? 0), -180);
+      position = {
+        x: siblings.length === 0 ? 220 : Math.round(maxX + 300),
+        y: 80
+      };
+    }
 
     const now = Date.now();
     const newNode = {
@@ -175,11 +192,15 @@ export const store = {
       updatedAt: now
     };
 
+    // Если родитель был свёрнут — автоматически раскрываем ветку, чтобы новая карта была видна
+    if (parent && parent.isCollapsed) {
+      await this.updateNode(parent.id, { isCollapsed: false });
+    }
+
     await saveNodeDoc(state.user.uid, newNode);
     return newNode;
   },
 
-  // Частичное обновление существующей карты
   async updateNode(nodeId, patch) {
     if (!state.user) return;
     const existing = state.nodes.find((n) => n.id === nodeId);
@@ -194,14 +215,59 @@ export const store = {
     await saveNodeDoc(state.user.uid, updated);
   },
 
-  // Переключение звёздочки «Избранное»
+  // Быстрое сохранение новых координат карты после перетаскивания на доске
+  async updateNodePosition(nodeId, position) {
+    if (!state.user) return;
+    const existing = state.nodes.find((n) => n.id === nodeId);
+    if (!existing) return;
+
+    const rounded = { x: Math.round(position.x), y: Math.round(position.y) };
+    existing.position = rounded; // Сразу фиксируем локально, чтобы не было рывка до ответа сервера
+
+    await saveNodeDoc(state.user.uid, {
+      id: nodeId,
+      position: rounded,
+      updatedAt: Date.now()
+    });
+  },
+
+  // Пакетное обновление координат после автовыравнивания дерева
+  async batchUpdatePositions(positionMap) {
+    if (!state.user) return;
+    const now = Date.now();
+    const tasks = [];
+
+    for (const [nodeId, pos] of positionMap.entries()) {
+      const existing = state.nodes.find((n) => n.id === nodeId);
+      if (!existing) continue;
+
+      const rounded = { x: Math.round(pos.x), y: Math.round(pos.y) };
+      existing.position = rounded;
+      tasks.push(
+        saveNodeDoc(state.user.uid, {
+          id: nodeId,
+          position: rounded,
+          updatedAt: now
+        })
+      );
+    }
+
+    await Promise.all(tasks);
+  },
+
   async toggleFavorite(nodeId) {
     const existing = state.nodes.find((n) => n.id === nodeId);
     if (!existing) return;
     await this.updateNode(nodeId, { isFavorite: !existing.isFavorite });
   },
 
-  // Безопасное удаление карты (дочерние карты не теряются, а перепривязываются к родителю выше)
+  async toggleCollapse(nodeId) {
+    const existing = state.nodes.find((n) => n.id === nodeId);
+    if (!existing) return;
+    await this.updateNode(nodeId, { isCollapsed: !existing.isCollapsed });
+  },
+
+  // Удаление карты (дочерние не теряются, а поднимаются к родителю выше)
   async removeNode(nodeId) {
     if (!state.user) return;
     const target = state.nodes.find((n) => n.id === nodeId);
