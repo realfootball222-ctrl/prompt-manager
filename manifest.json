@@ -1,10 +1,10 @@
 {
-  "id": "./",
+  "id": "/prompt-manager/",
   "name": "Промт.ИИ — Менеджер промтов",
   "short_name": "Промт.ИИ",
   "description": "Личный менеджер промтов и заметок с нодовой доской и синхронизацией",
-  "start_url": "./index.html",
-  "scope": "./",
+  "start_url": "/prompt-manager/index.html",
+  "scope": "/prompt-manager/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0b0e14",
@@ -12,19 +12,19 @@
   "lang": "ru",
   "icons": [
     {
-      "src": "./icon-192.png",
+      "src": "/prompt-manager/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon-512.png",
+      "src": "/prompt-manager/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icon-512.png",
+      "src": "/prompt-manager/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
