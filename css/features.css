@@ -1,10 +1,15 @@
 /* =========================================================
-   Этап 5: Быстрый список, Поиск (Ctrl+K), Инбокс и перелёт камеры
+   Этап 5 и 6: Быстрый список, Поиск (Ctrl+K), Инбокс, Настройки и PWA
    ========================================================= */
 
 /* Плавное движение камеры только при программном перелёте focusNode */
 .board-world.is-smooth-cam {
   transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Сплошные линии связей на доске (переключается в Настройках) */
+.board-edge-path.is-solid {
+  stroke-dasharray: none;
 }
 
 /* Импульсная подсветка ноды после перелёта из поиска или списка */
@@ -162,9 +167,9 @@
 }
 
 .search-mini-btn:hover {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #fbbf24;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .search-empty {
@@ -232,9 +237,9 @@
 }
 
 .branch-chip.active {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.42);
-  color: #fbbf24;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .branch-chip-dot {
@@ -279,7 +284,6 @@
   max-width: 780px;
 }
 
-/* Быстрый блок промтов прямо внутри карточки Списка (для копирования одной рукой) */
 .quick-prompts-box {
   display: flex;
   flex-direction: column;
@@ -302,8 +306,8 @@
   min-width: 20px;
   height: 20px;
   border-radius: 6px;
-  background: rgba(245, 158, 11, 0.14);
-  color: #fbbf24;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 700;
   display: grid;
@@ -326,9 +330,9 @@
   height: 28px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid rgba(245, 158, 11, 0.34);
-  background: rgba(245, 158, 11, 0.14);
-  color: #fbbf24;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -337,7 +341,7 @@
   gap: 5px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.14s ease, transform 0.1s ease;
+  transition: filter 0.14s ease, transform 0.1s ease;
 }
 
 .quick-copy-btn svg {
@@ -346,7 +350,7 @@
 }
 
 .quick-copy-btn:hover {
-  background: rgba(245, 158, 11, 0.28);
+  filter: brightness(1.18);
 }
 
 .quick-copy-btn:active {
@@ -364,7 +368,7 @@
   color: #cbd5e1;
   padding: 7px 10px;
   border-radius: 8px;
-  background: rgba(245, 158, 11, 0.06);
+  background: var(--accent-soft);
   border-left: 2px solid var(--accent);
   line-height: 1.4;
   display: -webkit-box;
@@ -374,7 +378,7 @@
 }
 
 /* =========================================================
-   Вкладка «Инбокс» (быстрые черновики вне дерева)
+   Вкладка «Инбокс»
    ========================================================= */
 .inbox-layout {
   max-width: 780px;
@@ -423,7 +427,7 @@
 }
 
 .inbox-textarea:focus {
-  border-color: rgba(245, 158, 11, 0.55);
+  border-color: var(--accent);
 }
 
 .inbox-composer-footer {
@@ -514,13 +518,13 @@
 }
 
 .inbox-action-btn.is-primary {
-  border-color: rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.13);
-  color: #fbbf24;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .inbox-action-btn.is-primary:hover {
-  background: rgba(245, 158, 11, 0.24);
+  filter: brightness(1.16);
 }
 
 .inbox-action-btn.is-danger:hover {
@@ -529,7 +533,6 @@
   color: #fca5a5;
 }
 
-/* Переключатель формата переноса в модалке Инбокса */
 .move-kind-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -554,12 +557,11 @@
 }
 
 .move-kind-btn.active {
-  background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(245, 158, 11, 0.36);
-  color: #fbbf24;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-/* Точка-индикатор в нижней мобильной навигации для Инбокса */
 .bottom-nav-item {
   position: relative;
 }
@@ -580,6 +582,180 @@
   place-items: center;
 }
 
+/* =========================================================
+   Этап 6: Настройки темы, доски, бэкапа JSON и установки PWA
+   ========================================================= */
+.setting-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.setting-control-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.setting-control-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.setting-control-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.setting-control-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Палитра акцентных цветов */
+.accent-picker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.accent-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.08);
+}
+
+.accent-swatch.active {
+  transform: scale(1.14);
+  border-color: #ffffff;
+  box-shadow: 0 0 12px var(--swatch);
+}
+
+/* Современный тумблер (Toggle Switch) */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 46px;
+  height: 26px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-subtle);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.toggle-slider::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(20px);
+  background: var(--accent);
+}
+
+/* Мини-переключатель стиля линий */
+.segmented-mini {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.segmented-mini-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 6px 11px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.segmented-mini-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Кнопки Экспорта и Импорта JSON */
+.backup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.btn-outline-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.btn-outline-accent:hover {
+  filter: brightness(1.16);
+}
+
+.pwa-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.pwa-status-row strong {
+  color: var(--text-main);
+}
+
 @media (max-width: 768px) {
   .search-dropdown {
     max-height: 55dvh;
@@ -595,5 +771,13 @@
 
   .quick-copy-btn {
     padding: 0 9px;
+  }
+
+  .setting-control-row {
+    flex-wrap: wrap;
+  }
+
+  .backup-actions {
+    grid-template-columns: 1fr;
   }
 }
