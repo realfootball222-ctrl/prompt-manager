@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/style.css">
   <link rel="stylesheet" href="./css/inspector.css">
+  <link rel="stylesheet" href="./css/features.css">
 </head>
 <body>
   <!-- Индикатор стартовой загрузки сессии -->
@@ -85,6 +86,7 @@
               <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
             </svg>
             <span>Инбокс</span>
+            <span id="nav-count-inbox" class="nav-badge hidden">0</span>
           </button>
 
           <button class="nav-item" type="button" data-view="settings">
@@ -131,8 +133,9 @@
             <circle cx="11" cy="11" r="8"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-          <input id="global-search" class="search-input" type="search" placeholder="Поиск карт..." autocomplete="off">
+          <input id="global-search" class="search-input" type="search" placeholder="Поиск карт, промтов, #тегов..." autocomplete="off">
           <kbd class="search-kbd desktop-only">Ctrl+K</kbd>
+          <div id="search-dropdown" class="search-dropdown hidden" role="listbox"></div>
         </div>
 
         <div class="topbar-right">
@@ -203,6 +206,7 @@
 
         <!-- Экран: Быстрый список -->
         <section class="view-pane" data-pane="list">
+          <div id="list-toolbar" class="list-toolbar"></div>
           <div id="list-container" class="cards-list"></div>
         </section>
 
@@ -213,9 +217,22 @@
 
         <!-- Экран: Инбокс -->
         <section class="view-pane" data-pane="inbox">
-          <div class="empty-state glass-card">
-            <h3>Инбокс черновиков</h3>
-            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно наполнять карты промтами, чек-листами и заметками.</p>
+          <div class="inbox-layout">
+            <form id="form-inbox-add" class="glass-card inbox-composer">
+              <div class="inbox-composer-head">
+                <h3>Быстрая заметка в Инбокс</h3>
+                <span class="inbox-composer-sub desktop-only">Ctrl+Enter для сохранения</span>
+              </div>
+
+              <input id="input-inbox-title" class="input" type="text" placeholder="Заголовок (необязательно)" maxlength="100">
+              <textarea id="input-inbox-body" class="inbox-textarea" placeholder="Скинь сюда сырой промт, идею или кусок ответа ИИ..."></textarea>
+
+              <div class="inbox-composer-footer">
+                <button class="btn btn-primary btn-sm" type="submit">+ Сохранить в Инбокс</button>
+              </div>
+            </form>
+
+            <div id="inbox-list" class="inbox-list"></div>
           </div>
         </section>
 
@@ -254,7 +271,7 @@
 
             <div class="glass-card settings-card">
               <h3>Бэкап и тема (Этап 6)</h3>
-              <p class="subtitle">Экспорт/импорт всей базы в JSON, смена акцентного цвета и настройка сетки доски добавятся на финальном этапе.</p>
+              <p class="subtitle">Экспорт/импорт всей базы в JSON, смена акцентного цвета, привязка к сетке и Service Worker для офлайна добавятся на финальном этапе.</p>
             </div>
           </div>
         </section>
@@ -298,6 +315,7 @@
           <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
         </svg>
         <span>Инбокс</span>
+        <span id="mobile-count-inbox" class="mobile-nav-dot hidden">0</span>
       </button>
 
       <button class="bottom-nav-item" type="button" data-view="settings">
@@ -310,7 +328,7 @@
     </nav>
   </div>
 
-  <!-- Шторка инспектора карты (Этап 4: справа на ноуте, снизу на S25 Ultra) -->
+  <!-- Шторка инспектора карты -->
   <div id="inspector-backdrop" class="inspector-backdrop hidden"></div>
   <aside id="inspector-drawer" class="inspector-drawer hidden" aria-label="Инспектор карты"></aside>
 
@@ -350,6 +368,36 @@
         <div class="modal-actions">
           <button id="btn-cancel-modal" class="btn btn-ghost" type="button">Отмена</button>
           <button class="btn btn-primary" type="submit">Создать карту</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модальное окно переноса заметки из Инбокса в карту -->
+  <div id="modal-move-inbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="move-modal-title">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h3 id="move-modal-title">Перенести в карту</h3>
+        <button id="btn-close-move-modal" class="icon-btn" type="button" aria-label="Закрыть">&times;</button>
+      </div>
+
+      <form id="form-move-inbox" class="modal-form">
+        <label class="field">
+          <span>Куда положить</span>
+          <select id="select-move-target" class="input" required></select>
+        </label>
+
+        <div class="field">
+          <span>В какой раздел карты добавить</span>
+          <div id="move-kind-switch" class="move-kind-switch">
+            <button class="move-kind-btn active" type="button" data-move-kind="prompt">Как промт</button>
+            <button class="move-kind-btn" type="button" data-move-kind="note">Как заметку</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-move-modal" class="btn btn-ghost" type="button">Отмена</button>
+          <button class="btn btn-primary" type="submit">Перенести</button>
         </div>
       </form>
     </div>
