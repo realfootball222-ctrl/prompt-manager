@@ -1,6 +1,6 @@
 // Движок бесконечной нодовой доски: панорамирование, зум (мышь + мультитач),
 // перетаскивание нод, пунктирные кривые Безье, сворачивание веток,
-// автовыравнивание и плавный перелёт камеры focusNode
+// автовыравнивание, фокус камеры и закрытие шторки кликом по пустому полю
 
 const NODE_WIDTH = 228;
 const NODE_HEIGHT_EST = 112;
@@ -46,6 +46,7 @@ export function createBoardCanvas({
   emptyOverlay,
   zoomLabel,
   onSelectNode,
+  onCanvasClick,
   onAddChild,
   onToggleFavorite,
   onToggleCollapse,
@@ -176,13 +177,13 @@ export function createBoardCanvas({
       const d = `M ${x1} ${y1} C ${x1} ${y1 + curveOffset}, ${x2} ${y2 - curveOffset}, ${x2} ${y2}`;
 
       const isDimmed =
-        parentEl.classList.contains("is-dimmed") || childEl.classList.contains("is-dimmed");
+        parentEl.classList.contains("is-dimmed") && childEl.classList.contains("is-dimmed");
       const strokeColor = child.color || "#f59e0b";
 
       paths.push(
         `<path class="board-edge-path ${isDimmed ? "is-dimmed" : ""}" d="${d}" stroke="${escapeHtml(
           strokeColor
-        )}" stroke-opacity="0.72" />`
+        )}" stroke-opacity="0.74" />`
       );
     }
 
@@ -211,6 +212,13 @@ export function createBoardCanvas({
     const { map, childrenMap, descendantsCount, hiddenIds } = analyzeHierarchy(nodes);
     visibleNodeIds = new Set();
 
+    // Проверяем, есть ли вообще совпадения по фильтру, чтобы не приглушать всю доску вхолостую
+    const filterMatchCount =
+      currentFilter === "all"
+        ? nodes.length
+        : nodes.filter((n) => !hiddenIds.has(n.id) && matchesBoardFilter(n, currentFilter)).length;
+    const isFilterActive = currentFilter !== "all" && filterMatchCount > 0;
+
     const fragment = document.createDocumentFragment();
     nodeEls.clear();
 
@@ -229,13 +237,15 @@ export function createBoardCanvas({
 
       const isFilterMatch = matchesBoardFilter(node, currentFilter);
       const isSearchMatch = matchesSearch(node, currentSearch);
-      const isDimmed = !isFilterMatch || !isSearchMatch;
+      const isDimmed =
+        (isFilterActive && !isFilterMatch) || (Boolean(currentSearch) && !isSearchMatch);
       const isHighlighted =
         (Boolean(currentSearch) && isSearchMatch) || (selectedId && node.id === selectedId);
 
       const el = document.createElement("div");
       el.className = "canvas-node";
       if (isDimmed) el.classList.add("is-dimmed");
+      if (isFilterActive && isFilterMatch) el.classList.add("is-filter-match");
       if (isHighlighted) el.classList.add("is-highlighted");
 
       el.dataset.nodeId = node.id;
@@ -362,7 +372,6 @@ export function createBoardCanvas({
     const h = el.offsetHeight || NODE_HEIGHT_EST;
 
     const targetZoom = window.innerWidth <= 768 ? 0.92 : 1.0;
-    // На ноуте с открытой правой шторкой чуть сдвигаем фокус влево
     const rightReserve = window.innerWidth > 768 && accountForInspector ? 440 : 0;
 
     camera.zoom = targetZoom;
@@ -374,7 +383,7 @@ export function createBoardCanvas({
     setTimeout(() => world.classList.remove("is-smooth-cam"), 340);
 
     el.classList.remove("is-pulse");
-    void el.offsetWidth; // Перезапуск CSS-анимации
+    void el.offsetWidth;
     el.classList.add("is-pulse");
     setTimeout(() => el.classList.remove("is-pulse"), 1550);
     return true;
@@ -486,6 +495,7 @@ export function createBoardCanvas({
       dragState = {
         type: "node",
         pointerId: e.pointerId,
+        button: e.button,
         nodeId,
         nodeEl,
         startClientX: e.clientX,
@@ -498,10 +508,12 @@ export function createBoardCanvas({
       dragState = {
         type: "pan",
         pointerId: e.pointerId,
+        button: e.button,
         startClientX: e.clientX,
         startClientY: e.clientY,
         startCamX: camera.x,
-        startCamY: camera.y
+        startCamY: camera.y,
+        moved: false
       };
       viewport.classList.add("is-panning");
     }
@@ -537,6 +549,9 @@ export function createBoardCanvas({
     const dy = e.clientY - dragState.startClientY;
 
     if (dragState.type === "pan") {
+      if (!dragState.moved && Math.hypot(dx, dy) > 5) {
+        dragState.moved = true;
+      }
       camera.x = dragState.startCamX + dx;
       camera.y = dragState.startCamY + dy;
       applyCamera();
@@ -566,8 +581,15 @@ export function createBoardCanvas({
     if (!dragState || dragState.pointerId !== e.pointerId) return;
 
     if (dragState.type === "pan") {
+      const wasMoved = dragState.moved;
+      const button = dragState.button;
       viewport.classList.remove("is-panning");
       dragState = null;
+
+      // Чистый клик/тап по пустой доске без перетаскивания -> закрываем открытую карту
+      if (!wasMoved && button === 0 && onCanvasClick) {
+        onCanvasClick();
+      }
       return;
     }
 
