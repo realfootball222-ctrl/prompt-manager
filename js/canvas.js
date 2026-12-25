@@ -1,9 +1,10 @@
 // Движок бесконечной нодовой доски: панорамирование, зум (мышь + мультитач),
-// перетаскивание нод, пунктирные кривые Безье, сворачивание веток,
-// автовыравнивание, фокус камеры и чистый режим отображения бейджей (Все | Промты | Заметки)
+// перетаскивание нод с привязкой к сетке 24px, пунктирные/сплошные связи Безье,
+// сворачивание веток, автовыравнивание, фокус камеры и чистые режимы бейджей
 
 const NODE_WIDTH = 228;
 const NODE_HEIGHT_EST = 112;
+const GRID_STEP = 24;
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 2.0;
 
@@ -53,7 +54,6 @@ function renderNodeBadges(node, mode) {
     `;
   }
 
-  // Режим «Все»
   return `
     <span class="mini-badge ${promptsCount > 0 ? "mini-badge-prompt" : "mini-badge-zero"}">&lt;/&gt; ${promptsCount}</span>
     <span class="mini-badge ${checklist.length > 0 ? "mini-badge-note" : "mini-badge-zero"}">${doneCount}/${checklist.length}</span>
@@ -79,6 +79,10 @@ export function createBoardCanvas({
 }) {
   const camera = { x: 80, y: 60, zoom: 1 };
 
+  // Настройки поведения доски из модуля Настроек (Этап 6)
+  let snapToGrid = true;
+  let edgeStyle = "dashed"; // dashed | solid
+
   let currentNodes = [];
   let currentFilter = "all";
   let currentSearch = "";
@@ -95,7 +99,7 @@ export function createBoardCanvas({
   function applyCamera() {
     world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`;
 
-    const gridStep = 24 * camera.zoom;
+    const gridStep = GRID_STEP * camera.zoom;
     viewport.style.backgroundSize = `${gridStep}px ${gridStep}px`;
     viewport.style.backgroundPosition = `${camera.x}px ${camera.y}px`;
 
@@ -170,6 +174,7 @@ export function createBoardCanvas({
   function renderEdges() {
     const nodesMap = new Map(currentNodes.map((n) => [n.id, n]));
     const paths = [];
+    const solidClass = edgeStyle === "solid" ? "is-solid" : "";
 
     for (const child of currentNodes) {
       if (!visibleNodeIds.has(child.id)) continue;
@@ -204,7 +209,7 @@ export function createBoardCanvas({
       const strokeColor = child.color || "#f59e0b";
 
       paths.push(
-        `<path class="board-edge-path ${isDimmed ? "is-dimmed" : ""}" d="${d}" stroke="${escapeHtml(
+        `<path class="board-edge-path ${solidClass} ${isDimmed ? "is-dimmed" : ""}" d="${d}" stroke="${escapeHtml(
           strokeColor
         )}" stroke-opacity="0.74" />`
       );
@@ -365,7 +370,6 @@ export function createBoardCanvas({
     applyCamera();
   }
 
-  // Плавный перелёт камеры к конкретной карте с импульсной подсветкой
   function focusNode(nodeId, accountForInspector = false) {
     const el = nodeEls.get(nodeId);
     if (!el) return false;
@@ -434,8 +438,14 @@ export function createBoardCanvas({
       visited.add(nodeId);
 
       const width = subtreeWidth.get(nodeId) || NODE_WIDTH + H_GAP;
-      const x = leftX + (width - NODE_WIDTH) / 2;
-      const y = 80 + depth * (NODE_HEIGHT_EST + V_GAP);
+      let x = leftX + (width - NODE_WIDTH) / 2;
+      let y = 72 + depth * (NODE_HEIGHT_EST + V_GAP);
+
+      if (snapToGrid) {
+        x = Math.round(x / GRID_STEP) * GRID_STEP;
+        y = Math.round(y / GRID_STEP) * GRID_STEP;
+      }
+
       positions.set(nodeId, { x, y });
 
       const kids = childrenMap.get(nodeId) || [];
@@ -447,7 +457,7 @@ export function createBoardCanvas({
       }
     }
 
-    let rootCursor = 80;
+    let rootCursor = 72;
     for (const root of roots) {
       const rw = subtreeWidth.get(root.id) || NODE_WIDTH + H_GAP;
       place(root.id, rootCursor, 0);
@@ -569,8 +579,11 @@ export function createBoardCanvas({
       }
 
       if (dragState.moved) {
-        const nextX = dragState.startNodeX + dx / camera.zoom;
-        const nextY = dragState.startNodeY + dy / camera.zoom;
+        const rawX = dragState.startNodeX + dx / camera.zoom;
+        const rawY = dragState.startNodeY + dy / camera.zoom;
+        const nextX = snapToGrid ? Math.round(rawX / GRID_STEP) * GRID_STEP : rawX;
+        const nextY = snapToGrid ? Math.round(rawY / GRID_STEP) * GRID_STEP : rawY;
+
         dragState.nodeEl.style.left = `${nextX}px`;
         dragState.nodeEl.style.top = `${nextY}px`;
         renderEdges();
@@ -650,6 +663,13 @@ export function createBoardCanvas({
     render,
     fitToView,
     focusNode,
+    setOptions(opts = {}) {
+      if (typeof opts.snapToGrid === "boolean") snapToGrid = opts.snapToGrid;
+      if (opts.edgeStyle === "solid" || opts.edgeStyle === "dashed") {
+        edgeStyle = opts.edgeStyle;
+        renderEdges();
+      }
+    },
     zoomIn() {
       const rect = viewport.getBoundingClientRect();
       zoomAt(camera.zoom * 1.18, rect.left + rect.width / 2, rect.top + rect.height / 2);
