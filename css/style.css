@@ -1,14 +1,14 @@
 /* Базовые переменные тёмной темы liquid glass */
 :root {
   --bg-base: #0b0e14;
-  --bg-elevated: rgba(18, 23, 33, 0.82);
-  --bg-panel: rgba(20, 26, 38, 0.72);
-  --bg-card: rgba(24, 31, 44, 0.78);
-  --bg-input: rgba(11, 14, 20, 0.65);
-  --bg-grid: rgba(255, 255, 255, 0.06);
+  --bg-elevated: rgba(18, 23, 33, 0.84);
+  --bg-panel: rgba(20, 26, 38, 0.76);
+  --bg-card: rgba(24, 31, 44, 0.84);
+  --bg-input: rgba(11, 14, 20, 0.68);
+  --bg-grid: rgba(255, 255, 255, 0.08);
 
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
   --text-main: #f3f5f8;
   --text-muted: #939eb0;
@@ -326,7 +326,7 @@ body {
   justify-content: space-between;
   gap: 14px;
   padding: 0 22px;
-  background: rgba(13, 17, 24, 0.72);
+  background: rgba(13, 17, 24, 0.78);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border-subtle);
@@ -427,8 +427,16 @@ body {
 
 .content-area {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 22px;
+  position: relative;
+}
+
+/* Когда открыта Доска — убираем отступы и скролл, чтобы холст занял 100% экрана */
+.content-area.is-board-mode {
+  padding: 0;
+  overflow: hidden;
 }
 
 .view-pane {
@@ -441,26 +449,392 @@ body {
   display: block;
 }
 
+.view-pane-board {
+  max-width: none;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* =========================================================
-   Карточки узлов (Этап 2: предпросмотр доски и список)
+   Бесконечная нодовая доска (Этап 3)
    ========================================================= */
-.stage-banner {
-  padding: 12px 16px;
-  margin-bottom: 18px;
-  border-radius: var(--radius-md);
-  background: rgba(245, 158, 11, 0.09);
-  border: 1px solid rgba(245, 158, 11, 0.25);
-  color: #fde68a;
-  font-size: 13px;
-  line-height: 1.45;
+.board-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  background-color: var(--bg-base);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.11) 1.15px, transparent 1.15px);
+  background-size: 24px 24px;
 }
 
-.nodes-grid {
+.board-viewport.is-panning {
+  cursor: grabbing;
+}
+
+/* Подвижный слой: сюда применяется transform translate + scale */
+.board-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* SVG-слой для пунктирных кривых Безье */
+.board-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.board-edge-path {
+  fill: none;
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  stroke-linecap: round;
+  transition: stroke-opacity 0.18s ease, stroke-width 0.18s ease;
+}
+
+.board-edge-path.is-dimmed {
+  stroke-opacity: 0.15 !important;
+}
+
+.board-nodes {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* Сама нода на бесконечной доске */
+.canvas-node {
+  position: absolute;
+  width: 228px;
+  background: rgba(21, 27, 39, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 3px solid var(--node-color, var(--accent));
+  border-radius: 14px;
+  padding: 12px 13px 13px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  cursor: grab;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.2s ease, filter 0.2s ease;
+}
+
+.canvas-node:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  border-top-color: var(--node-color, var(--accent));
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.canvas-node.is-dragging {
+  cursor: grabbing;
+  z-index: 40;
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.65), 0 0 18px color-mix(in srgb, var(--node-color, var(--accent)) 35%, transparent);
+}
+
+.canvas-node.is-highlighted {
+  box-shadow: 0 0 0 2px var(--node-color, var(--accent)), 0 14px 32px rgba(0, 0, 0, 0.55);
+}
+
+.canvas-node.is-dimmed {
+  opacity: 0.24;
+  filter: saturate(0.35);
+}
+
+/* Порты подключения сверху и снизу ноды */
+.node-port {
+  position: absolute;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #141923;
+  border: 2px solid var(--node-color, var(--accent));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.node-port-in {
+  top: -6px;
+}
+
+.node-port-out {
+  bottom: -6px;
+}
+
+.canvas-node-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.canvas-node-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.canvas-node-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-top: -2px;
+  margin-right: -4px;
+}
+
+.node-mini-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 16px;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
+.node-mini-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.node-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
+}
+
+.node-mini-btn.fav-active {
+  color: var(--accent);
+}
+
+.node-mini-btn.add-child-btn:hover {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--accent);
+}
+
+.node-mini-btn.danger-hover:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+.canvas-node-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Кнопка сворачивания ветки снизу карточки */
+.collapse-pill {
+  position: absolute;
+  left: 50%;
+  bottom: -13px;
+  transform: translateX(-50%);
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #171d2a;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  z-index: 4;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.collapse-pill:hover {
+  background: #222b3d;
+  border-color: var(--node-color, var(--accent));
+}
+
+.collapse-pill.is-collapsed {
+  background: var(--node-color, var(--accent));
+  border-color: var(--node-color, var(--accent));
+  color: #0e1117;
+}
+
+/* Плавающие панели управления поверх доски */
+.board-overlay-top {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.board-filter-group {
+  pointer-events: auto;
+  display: inline-flex;
+  padding: 4px;
+  gap: 4px;
+  border-radius: 12px;
+  background: rgba(16, 21, 31, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+.filter-pill {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.filter-pill:hover {
+  color: var(--text-main);
+}
+
+.filter-pill.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.board-overlay-bottom-left {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 12;
+}
+
+.board-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(16, 21, 31, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+}
+
+.board-ctrl-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.board-ctrl-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.board-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--accent);
+}
+
+.zoom-label {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.ctrl-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 3px;
+}
+
+.board-overlay-bottom-right {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 12;
+}
+
+.board-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(16, 21, 31, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+
+.board-action-pill svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.board-action-pill:hover {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(24, 31, 44, 0.94);
+}
+
+.board-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.board-empty .empty-state {
+  pointer-events: auto;
+  margin: 0;
+}
+
+/* =========================================================
+   Карточки в Списке и Избранном
+   ========================================================= */
 .cards-list {
   display: flex;
   flex-direction: column;
@@ -530,7 +904,7 @@ body {
 .mini-badge {
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-subtle);
@@ -550,13 +924,13 @@ body {
 }
 
 .empty-state {
-  padding: 36px 24px;
+  padding: 32px 24px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  max-width: 520px;
+  gap: 12px;
+  max-width: 480px;
   margin: 24px auto;
 }
 
@@ -835,6 +1209,7 @@ body {
   font-weight: 600;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
   z-index: 200;
+  white-space: nowrap;
 }
 
 /* =========================================================
@@ -880,8 +1255,43 @@ body {
     padding: 14px 14px calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 18px);
   }
 
-  .nodes-grid {
-    grid-template-columns: 1fr;
+  .content-area.is-board-mode {
+    padding: 0;
+  }
+
+  .board-overlay-top {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+  }
+
+  .board-filter-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .filter-pill {
+    flex: 1;
+    text-align: center;
+    padding: 6px 6px;
+  }
+
+  .board-overlay-bottom-left {
+    left: 10px;
+    bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 12px);
+  }
+
+  .board-overlay-bottom-right {
+    right: 10px;
+    bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 12px);
+  }
+
+  .board-action-pill span {
+    display: none;
+  }
+
+  .board-action-pill {
+    padding: 0 11px;
   }
 
   .bottom-nav {
@@ -891,7 +1301,7 @@ body {
     bottom: 0;
     height: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
-    background: rgba(14, 18, 26, 0.9);
+    background: rgba(14, 18, 26, 0.92);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
     border-top: 1px solid var(--border-subtle);
