@@ -2,10 +2,20 @@ import { loginWithGoogle, logoutUser, subscribeAuth } from "./firebase.js";
 import { store } from "./store.js";
 import { createBoardCanvas } from "./canvas.js";
 import { createInspector } from "./inspector.js";
+import {
+  escapeHtml,
+  copyText,
+  getRootNodeId,
+  matchesNodeQuery,
+  renderEnhancedCard,
+  renderListToolbar,
+  createGlobalSearch,
+  createInboxController
+} from "./features.js";
 
 const VIEW_TITLES = {
   board: "Доска",
-  list: "Список карт",
+  list: "Быстрый список",
   favorites: "Избранное",
   inbox: "Инбокс",
   settings: "Настройки"
@@ -29,6 +39,8 @@ const topbarTitle = document.getElementById("topbar-title");
 const searchInput = document.getElementById("global-search");
 const navCountNodes = document.getElementById("nav-count-nodes");
 const navCountFav = document.getElementById("nav-count-fav");
+const navCountInbox = document.getElementById("nav-count-inbox");
+const mobileCountInbox = document.getElementById("mobile-count-inbox");
 
 const syncDot = document.getElementById("sync-dot");
 const syncDotMobile = document.getElementById("sync-dot-mobile");
@@ -38,6 +50,7 @@ const userAvatar = document.getElementById("user-avatar");
 const userName = document.getElementById("user-name");
 
 // Контейнеры списков и настроек
+const listToolbarEl = document.getElementById("list-toolbar");
 const listContainer = document.getElementById("list-container");
 const favoritesContainer = document.getElementById("favorites-container");
 
@@ -71,14 +84,6 @@ let selectedColor = "#f59e0b";
 let toastTimer = null;
 let prevView = null;
 
-function escapeHtml(str = "") {
-  return String(str)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 function showToast(message) {
   toastEl.textContent = message;
   toastEl.classList.remove("hidden");
@@ -109,7 +114,24 @@ async function confirmAndDeleteNode(nodeId) {
   }
 }
 
-// Инициализируем инспектор карты (Этап 4)
+// Перелёт камеры на доске к нужной карте (с авто-раскрытием свёрнутых веток)
+async function flyToNodeOnBoard(nodeId, openInspector = false) {
+  await store.expandAncestors(nodeId);
+  if (store.getState().activeView !== "board") {
+    store.setView("board");
+  }
+  if (openInspector) {
+    store.setSelectedNode(nodeId);
+  }
+  // Ждём два кадра, чтобы DOM доски пересчитал размеры нод после переключения вкладки
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      boardCanvas.focusNode(nodeId, openInspector);
+    });
+  });
+}
+
+// Инициализация инспектора карты
 const inspector = createInspector({
   drawerEl: document.getElementById("inspector-drawer"),
   backdropEl: document.getElementById("inspector-backdrop"),
@@ -120,7 +142,7 @@ const inspector = createInspector({
   onToast: (msg) => showToast(msg)
 });
 
-// Инициализируем движок нодовой доски
+// Инициализация нодовой доски
 const boardCanvas = createBoardCanvas({
   viewport: document.getElementById("board-viewport"),
   world: document.getElementById("board-world"),
@@ -152,78 +174,38 @@ const boardCanvas = createBoardCanvas({
   }
 });
 
-// HTML-разметка карточки для режимов «Список» и «Избранное»
-function renderListCard(node, nodesMap) {
-  const parent = node.parentId ? nodesMap.get(node.parentId) : null;
-  const promptsCount = Array.isArray(node.prompts) ? node.prompts.length : 0;
-  const checklist = Array.isArray(node.checklist) ? node.checklist : [];
-  const doneCount = checklist.filter((item) => item.done).length;
-  const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
-  const tags = Array.isArray(node.tags) ? node.tags : [];
+// Инициализация глобального поиска (Ctrl+K)
+const globalSearch = createGlobalSearch({
+  inputEl: searchInput,
+  dropdownEl: document.getElementById("search-dropdown"),
+  getState: () => store.getState(),
+  onQueryChange: (val) => store.setSearchQuery(val),
+  onFlyToNode: (nodeId, openInsp) => flyToNodeOnBoard(nodeId, openInsp),
+  onOpenNode: (nodeId) => store.setSelectedNode(nodeId),
+  onOpenInbox: () => store.setView("inbox"),
+  onToast: (msg) => showToast(msg)
+});
 
-  return `
-    <article class="node-card" data-node-id="${escapeHtml(node.id)}" style="--card-color: ${escapeHtml(node.color || "#f59e0b")}">
-      <div class="node-card-head">
-        <div>
-          ${
-            parent
-              ? `<div class="node-parent-chip">↳ ${escapeHtml(parent.title)}</div>`
-              : `<div class="node-parent-chip">Корневая ветка</div>`
-          }
-          <h3 class="node-card-title">${escapeHtml(node.title)}</h3>
-        </div>
-
-        <div class="node-card-actions">
-          <button
-            class="icon-btn"
-            type="button"
-            data-action="add-child"
-            data-id="${escapeHtml(node.id)}"
-            title="Добавить дочернюю карту"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <line x1="12" y1="5" x2="12" y2="19"/>
-              <line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-          </button>
-
-          <button
-            class="icon-btn ${node.isFavorite ? "fav-active" : ""}"
-            type="button"
-            data-action="favorite"
-            data-id="${escapeHtml(node.id)}"
-            title="В избранное"
-          >
-            <svg viewBox="0 0 24 24" fill="${node.isFavorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-            </svg>
-          </button>
-
-          <button
-            class="icon-btn danger-hover"
-            type="button"
-            data-action="delete"
-            data-id="${escapeHtml(node.id)}"
-            title="Удалить карту"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="3 6 5 6 21 6"/>
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
-              <path d="M10 11v6M14 11v6"/>
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="node-card-footer">
-        <span class="mini-badge mini-badge-prompt">&lt;/&gt; ${promptsCount}</span>
-        <span class="mini-badge mini-badge-note">Задачи: ${doneCount}/${checklist.length}</span>
-        ${notesCount > 0 ? `<span class="mini-badge">Заметок: ${notesCount}</span>` : ""}
-        ${tags.slice(0, 3).map((t) => `<span class="mini-badge">#${escapeHtml(t)}</span>`).join("")}
-      </div>
-    </article>
-  `;
-}
+// Инициализация контроллера Инбокса
+const inboxCtrl = createInboxController({
+  formAddEl: document.getElementById("form-inbox-add"),
+  titleInputEl: document.getElementById("input-inbox-title"),
+  bodyInputEl: document.getElementById("input-inbox-body"),
+  listEl: document.getElementById("inbox-list"),
+  modalEl: document.getElementById("modal-move-inbox"),
+  modalFormEl: document.getElementById("form-move-inbox"),
+  modalSelectNodeEl: document.getElementById("select-move-target"),
+  modalKindSwitchEl: document.getElementById("move-kind-switch"),
+  modalCloseBtn: document.getElementById("btn-close-move-modal"),
+  modalCancelBtn: document.getElementById("btn-cancel-move-modal"),
+  getState: () => store.getState(),
+  onCreateInbox: (payload) => store.createInboxItem(payload),
+  onRemoveInbox: (id) => store.removeInboxItem(id),
+  onMoveInboxToNode: (inboxId, targetNodeId, kind) =>
+    store.moveInboxToNode(inboxId, targetNodeId, kind),
+  onOpenNode: (nodeId) => store.setSelectedNode(nodeId),
+  onToast: (msg) => showToast(msg)
+});
 
 function renderEmpty(title, subtitle) {
   return `
@@ -232,17 +214,6 @@ function renderEmpty(title, subtitle) {
       <p>${escapeHtml(subtitle)}</p>
     </div>
   `;
-}
-
-// Поиск по заголовку, тегам, статусу, промтам и заметкам
-function matchesNodeQuery(node, q) {
-  if (!q) return true;
-  if ((node.title || "").toLowerCase().includes(q)) return true;
-  if ((node.statusNote || "").toLowerCase().includes(q)) return true;
-  if (Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase().includes(q))) return true;
-  if (Array.isArray(node.prompts) && node.prompts.some((p) => `${p.title} ${p.body}`.toLowerCase().includes(q))) return true;
-  if (Array.isArray(node.notes) && node.notes.some((n) => `${n.title} ${n.body}`.toLowerCase().includes(q))) return true;
-  return false;
 }
 
 // Главный рендер интерфейса при изменениях в store
@@ -271,13 +242,21 @@ function render(state) {
   syncLabel.textContent = state.syncLabel;
   settingsSyncText.textContent = state.syncLabel;
 
-  // Счётчики
+  // Счётчики в навигации
   const favNodes = state.nodes.filter((n) => n.isFavorite);
+  const inboxCount = (state.inbox || []).length;
+
   navCountNodes.textContent = String(state.nodes.length);
   settingsNodesCount.textContent = String(state.nodes.length);
 
   navCountFav.textContent = String(favNodes.length);
   navCountFav.classList.toggle("hidden", favNodes.length === 0);
+
+  navCountInbox.textContent = String(inboxCount);
+  navCountInbox.classList.toggle("hidden", inboxCount === 0);
+
+  mobileCountInbox.textContent = inboxCount > 9 ? "9+" : String(inboxCount);
+  mobileCountInbox.classList.toggle("hidden", inboxCount === 0);
 
   // Доска
   boardCanvas.render({
@@ -295,28 +274,47 @@ function render(state) {
   // Шторка инспектора карты
   inspector.sync(state);
 
-  // Список и Избранное
-  const q = state.searchQuery;
-  const filteredNodes = q ? state.nodes.filter((n) => matchesNodeQuery(n, q)) : state.nodes;
+  // Быстрый список с фильтрами по ветке и тегу
   const nodesMap = new Map(state.nodes.map((n) => [n.id, n]));
+  renderListToolbar(listToolbarEl, state, nodesMap);
+
+  const q = state.searchQuery;
+  const activeBranch =
+    state.listBranchFilter !== "all" && nodesMap.has(state.listBranchFilter)
+      ? state.listBranchFilter
+      : "all";
+  const activeTag = state.listTagFilter || "";
+
+  const filteredList = state.nodes.filter((n) => {
+    if (activeBranch !== "all" && getRootNodeId(n.id, nodesMap) !== activeBranch) return false;
+    if (activeTag && (!Array.isArray(n.tags) || !n.tags.includes(activeTag))) return false;
+    if (q && !matchesNodeQuery(n, q)) return false;
+    return true;
+  });
 
   listContainer.innerHTML =
-    filteredNodes.length > 0
-      ? filteredNodes.map((n) => renderListCard(n, nodesMap)).join("")
+    filteredList.length > 0
+      ? filteredList.map((n) => renderEnhancedCard(n, nodesMap, activeTag)).join("")
       : renderEmpty(
-          q ? "Ничего не найдено" : "Список карт пуст",
-          q ? "Попробуй очистить поиск." : "Создай первую карту кнопкой «+ Карта»."
+          q || activeBranch !== "all" || activeTag ? "По фильтрам ничего не найдено" : "Список карт пуст",
+          q || activeBranch !== "all" || activeTag
+            ? "Попробуй сбросить фильтр ветки, тега или строку поиска."
+            : "Создай первую карту кнопкой «+ Карта»."
         );
 
+  // Избранное (тоже с 1-тап копированием промтов)
   const filteredFavs = q ? favNodes.filter((n) => matchesNodeQuery(n, q)) : favNodes;
-
   favoritesContainer.innerHTML =
     filteredFavs.length > 0
-      ? filteredFavs.map((n) => renderListCard(n, nodesMap)).join("")
+      ? filteredFavs.map((n) => renderEnhancedCard(n, nodesMap, "")).join("")
       : renderEmpty(
           "В избранном пусто",
-          "Нажми на звёздочку у любой карты, чтобы закрепить быстрый доступ к ней здесь."
+          "Нажми на звёздочку у любой карты, чтобы закрепить быстрый доступ к её промтам здесь."
         );
+
+  // Инбокс и выпадашка поиска
+  inboxCtrl.render(state);
+  globalSearch.refresh();
 }
 
 // =========================================================
@@ -384,12 +382,25 @@ formCreate.addEventListener("submit", async (e) => {
 });
 
 // =========================================================
-// Кнопки управления доской
+// Управление доской и фильтрами списка
 // =========================================================
 boardFilterEl.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-filter]");
   if (!btn) return;
   store.setBoardFilter(btn.dataset.filter);
+});
+
+listToolbarEl.addEventListener("click", (e) => {
+  const branchBtn = e.target.closest("[data-branch-filter]");
+  if (branchBtn) {
+    store.setListBranchFilter(branchBtn.dataset.branchFilter);
+    return;
+  }
+
+  const tagBtn = e.target.closest("[data-tag-filter]");
+  if (tagBtn) {
+    store.setListTagFilter(tagBtn.dataset.tagFilter);
+  }
 });
 
 btnZoomIn.addEventListener("click", () => boardCanvas.zoomIn());
@@ -398,7 +409,7 @@ btnFitView.addEventListener("click", () => boardCanvas.fitToView());
 btnAutoLayout.addEventListener("click", () => boardCanvas.runAutoLayout());
 
 // =========================================================
-// Навигация, поиск и клики в списке
+// Навигация, клики по карточкам Списка и горячие клавиши
 // =========================================================
 document.addEventListener("click", async (e) => {
   const navBtn = e.target.closest("[data-view]");
@@ -410,14 +421,37 @@ document.addEventListener("click", async (e) => {
   const actionBtn = e.target.closest("[data-action]");
   if (actionBtn) {
     e.stopPropagation();
-    const { action, id } = actionBtn.dataset;
+    const { action, id, nodeId, promptId, tag } = actionBtn.dataset;
 
-    if (action === "favorite") {
+    if (action === "locate") {
+      await flyToNodeOnBoard(id, false);
+    } else if (action === "favorite") {
       await store.toggleFavorite(id);
     } else if (action === "add-child") {
       openCreateModal(id);
     } else if (action === "delete") {
       await confirmAndDeleteNode(id);
+    } else if (action === "filter-tag") {
+      store.setView("list");
+      store.setListTagFilter(tag);
+    } else if (action === "quick-copy-prompt") {
+      const node = store.getState().nodes.find((n) => n.id === nodeId);
+      const prompt = node?.prompts?.find((p) => p.id === promptId);
+      const body = (prompt?.body || "").trim();
+      if (!body) {
+        showToast("Текст промта пуст");
+        return;
+      }
+      const ok = await copyText(body);
+      const label = (prompt.title || "").trim() || "Промт";
+      const hasVars = /\{\{.+?\}\}/.test(body);
+      showToast(
+        ok
+          ? hasVars
+            ? `«${label}» скопирован (есть {{переменные}})`
+            : `«${label}» скопирован`
+          : "Не удалось скопировать"
+      );
     }
     return;
   }
@@ -428,17 +462,16 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-searchInput.addEventListener("input", (e) => {
-  store.setSearchQuery(e.target.value);
-});
-
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     searchInput.focus();
+    searchInput.select();
   } else if (e.key === "Escape") {
     if (!modalCreate.classList.contains("hidden")) {
       closeCreateModal();
+    } else if (inboxCtrl.isMoveModalOpen()) {
+      inboxCtrl.closeMoveModal();
     } else if (store.getState().selectedNodeId) {
       inspector.close();
     }
