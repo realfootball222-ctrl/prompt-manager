@@ -457,7 +457,7 @@ body {
 }
 
 /* =========================================================
-   Бесконечная нодовая доска (Этап 3)
+   Бесконечная нодовая доска
    ========================================================= */
 .board-viewport {
   position: relative;
@@ -503,7 +503,7 @@ body {
 }
 
 .board-edge-path.is-dimmed {
-  stroke-opacity: 0.15 !important;
+  stroke-opacity: 0.34 !important;
 }
 
 .board-nodes {
@@ -525,7 +525,7 @@ body {
   padding: 12px 13px 13px;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
   cursor: grab;
-  transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.2s ease, filter 0.2s ease;
+  transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.2s ease;
 }
 
 .canvas-node:hover {
@@ -540,13 +540,19 @@ body {
   box-shadow: 0 22px 44px rgba(0, 0, 0, 0.65), 0 0 18px color-mix(in srgb, var(--node-color, var(--accent)) 35%, transparent);
 }
 
+/* Подсветка карт, подходящих под фильтр «С промтами» / «С заметками» */
+.canvas-node.is-filter-match {
+  border-color: var(--node-color, var(--accent));
+  box-shadow: 0 0 0 1px var(--node-color, var(--accent)), 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 22px color-mix(in srgb, var(--node-color, var(--accent)) 28%, transparent);
+}
+
 .canvas-node.is-highlighted {
   box-shadow: 0 0 0 2px var(--node-color, var(--accent)), 0 14px 32px rgba(0, 0, 0, 0.55);
 }
 
+/* Мягкое приглушение остальных карт — без затемнения доски в ноль */
 .canvas-node.is-dimmed {
-  opacity: 0.24;
-  filter: saturate(0.35);
+  opacity: 0.62;
 }
 
 /* Порты подключения сверху и снизу ноды */
