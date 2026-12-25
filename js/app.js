@@ -1,6 +1,7 @@
 import { loginWithGoogle, logoutUser, subscribeAuth } from "./firebase.js";
 import { store } from "./store.js";
 import { createBoardCanvas } from "./canvas.js";
+import { createInspector } from "./inspector.js";
 
 const VIEW_TITLES = {
   board: "Доска",
@@ -87,7 +88,6 @@ function showToast(message) {
   }, 2400);
 }
 
-// Выбор активного цвета в модальном окне
 function setModalColor(color) {
   selectedColor = color;
   colorPicker.querySelectorAll(".color-swatch").forEach((el) => {
@@ -95,16 +95,30 @@ function setModalColor(color) {
   });
 }
 
-// Удаление карты с подтверждением
 async function confirmAndDeleteNode(nodeId) {
-  const node = store.getState().nodes.find((n) => n.id === nodeId);
+  const state = store.getState();
+  const node = state.nodes.find((n) => n.id === nodeId);
   if (!node) return;
   const ok = window.confirm(`Удалить карту «${node.title}»? Дочерние карты при этом сохранятся.`);
   if (ok) {
+    if (state.selectedNodeId === nodeId) {
+      store.setSelectedNode(null);
+    }
     await store.removeNode(nodeId);
     showToast("Карта удалена");
   }
 }
+
+// Инициализируем инспектор карты (Этап 4)
+const inspector = createInspector({
+  drawerEl: document.getElementById("inspector-drawer"),
+  backdropEl: document.getElementById("inspector-backdrop"),
+  onUpdateNode: (nodeId, patch) => store.updateNode(nodeId, patch),
+  onDeleteNode: (nodeId) => confirmAndDeleteNode(nodeId),
+  onSelectNode: (nodeId) => store.setSelectedNode(nodeId),
+  onClose: () => store.setSelectedNode(null),
+  onToast: (msg) => showToast(msg)
+});
 
 // Инициализируем движок нодовой доски
 const boardCanvas = createBoardCanvas({
@@ -116,7 +130,6 @@ const boardCanvas = createBoardCanvas({
   zoomLabel: document.getElementById("zoom-label"),
   onSelectNode: (nodeId) => {
     store.setSelectedNode(nodeId);
-    showToast("Шторку промтов и заметок подключим на Этапе 4");
   },
   onAddChild: (parentId) => {
     openCreateModal(parentId);
@@ -146,6 +159,7 @@ function renderListCard(node, nodesMap) {
   const checklist = Array.isArray(node.checklist) ? node.checklist : [];
   const doneCount = checklist.filter((item) => item.done).length;
   const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
+  const tags = Array.isArray(node.tags) ? node.tags : [];
 
   return `
     <article class="node-card" data-node-id="${escapeHtml(node.id)}" style="--card-color: ${escapeHtml(node.color || "#f59e0b")}">
@@ -205,6 +219,7 @@ function renderListCard(node, nodesMap) {
         <span class="mini-badge mini-badge-prompt">&lt;/&gt; ${promptsCount}</span>
         <span class="mini-badge mini-badge-note">Задачи: ${doneCount}/${checklist.length}</span>
         ${notesCount > 0 ? `<span class="mini-badge">Заметок: ${notesCount}</span>` : ""}
+        ${tags.slice(0, 3).map((t) => `<span class="mini-badge">#${escapeHtml(t)}</span>`).join("")}
       </div>
     </article>
   `;
@@ -219,13 +234,24 @@ function renderEmpty(title, subtitle) {
   `;
 }
 
+// Поиск по заголовку, тегам, статусу, промтам и заметкам
+function matchesNodeQuery(node, q) {
+  if (!q) return true;
+  if ((node.title || "").toLowerCase().includes(q)) return true;
+  if ((node.statusNote || "").toLowerCase().includes(q)) return true;
+  if (Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase().includes(q))) return true;
+  if (Array.isArray(node.prompts) && node.prompts.some((p) => `${p.title} ${p.body}`.toLowerCase().includes(q))) return true;
+  if (Array.isArray(node.notes) && node.notes.some((n) => `${n.title} ${n.body}`.toLowerCase().includes(q))) return true;
+  return false;
+}
+
 // Главный рендер интерфейса при изменениях в store
 function render(state) {
   const isBoard = state.activeView === "board";
 
-  // 1. Вкладки и режим области контента
   topbarTitle.textContent = VIEW_TITLES[state.activeView] || "Промт.ИИ";
   contentArea.classList.toggle("is-board-mode", isBoard);
+  appShell.classList.toggle("inspector-open", Boolean(state.selectedNodeId));
 
   document.querySelectorAll("[data-view]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === state.activeView);
@@ -235,18 +261,17 @@ function render(state) {
     pane.classList.toggle("active", pane.dataset.pane === state.activeView);
   });
 
-  // Подсветка активного фильтра на доске
   boardFilterEl.querySelectorAll("[data-filter]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.filter === state.boardFilter);
   });
 
-  // 2. Индикатор синхронизации
+  // Индикатор синхронизации
   syncDot.className = `dot dot-${state.syncStatus}`;
   syncDotMobile.className = `dot dot-${state.syncStatus} mobile-only`;
   syncLabel.textContent = state.syncLabel;
   settingsSyncText.textContent = state.syncLabel;
 
-  // 3. Счётчики
+  // Счётчики
   const favNodes = state.nodes.filter((n) => n.isFavorite);
   navCountNodes.textContent = String(state.nodes.length);
   settingsNodesCount.textContent = String(state.nodes.length);
@@ -254,7 +279,7 @@ function render(state) {
   navCountFav.textContent = String(favNodes.length);
   navCountFav.classList.toggle("hidden", favNodes.length === 0);
 
-  // 4. Обновление бесконечной нодовой доски
+  // Доска
   boardCanvas.render({
     nodes: state.nodes,
     boardFilter: state.boardFilter,
@@ -267,12 +292,12 @@ function render(state) {
   }
   prevView = state.activeView;
 
-  // 5. Фильтрация и отрисовка «Списка» и «Избранного»
-  const q = state.searchQuery;
-  const filteredNodes = q
-    ? state.nodes.filter((n) => (n.title || "").toLowerCase().includes(q))
-    : state.nodes;
+  // Шторка инспектора карты
+  inspector.sync(state);
 
+  // Список и Избранное
+  const q = state.searchQuery;
+  const filteredNodes = q ? state.nodes.filter((n) => matchesNodeQuery(n, q)) : state.nodes;
   const nodesMap = new Map(state.nodes.map((n) => [n.id, n]));
 
   listContainer.innerHTML =
@@ -283,9 +308,7 @@ function render(state) {
           q ? "Попробуй очистить поиск." : "Создай первую карту кнопкой «+ Карта»."
         );
 
-  const filteredFavs = q
-    ? favNodes.filter((n) => (n.title || "").toLowerCase().includes(q))
-    : favNodes;
+  const filteredFavs = q ? favNodes.filter((n) => matchesNodeQuery(n, q)) : favNodes;
 
   favoritesContainer.innerHTML =
     filteredFavs.length > 0
@@ -297,7 +320,7 @@ function render(state) {
 }
 
 // =========================================================
-// Модальное окно создания карты (с опциональной привязкой к родителю)
+// Модальное окно создания карты
 // =========================================================
 function openCreateModal(presetParentId = "") {
   const { nodes } = store.getState();
@@ -310,7 +333,6 @@ function openCreateModal(presetParentId = "") {
   selectParent.innerHTML = optionsHtml.join("");
   selectParent.value = presetParentId || "";
 
-  // Если создаём дочернюю карту — подхватываем цвет родителя для цельной ветки
   const parentNode = presetParentId ? nodes.find((n) => n.id === presetParentId) : null;
   if (parentNode && parentNode.color) {
     setModalColor(parentNode.color);
@@ -352,8 +374,9 @@ formCreate.addEventListener("submit", async (e) => {
   closeCreateModal();
 
   try {
-    await store.createNode({ title, color: selectedColor, parentId });
+    const created = await store.createNode({ title, color: selectedColor, parentId });
     showToast(`Карта «${title}» создана`);
+    if (created) store.setSelectedNode(created.id);
   } catch (err) {
     console.error("Ошибка создания карты:", err);
     showToast("Не удалось сохранить карту");
@@ -402,7 +425,6 @@ document.addEventListener("click", async (e) => {
   const card = e.target.closest(".node-card");
   if (card) {
     store.setSelectedNode(card.dataset.nodeId);
-    showToast("Шторку промтов и заметок подключим на Этапе 4");
   }
 });
 
@@ -414,8 +436,12 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     searchInput.focus();
-  } else if (e.key === "Escape" && !modalCreate.classList.contains("hidden")) {
-    closeCreateModal();
+  } else if (e.key === "Escape") {
+    if (!modalCreate.classList.contains("hidden")) {
+      closeCreateModal();
+    } else if (store.getState().selectedNodeId) {
+      inspector.close();
+    }
   }
 });
 
@@ -440,6 +466,7 @@ btnLogin.addEventListener("click", async () => {
 });
 
 async function handleLogout() {
+  await inspector.flushSave();
   await logoutUser();
 }
 
