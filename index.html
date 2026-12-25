@@ -36,7 +36,7 @@
     </section>
   </main>
 
-  <!-- Основная оболочка приложения (показывается после авторизации) -->
+  <!-- Основная оболочка приложения -->
   <div id="app-shell" class="app-shell hidden">
     <!-- Левый сайдбар (десктоп) -->
     <aside class="sidebar">
@@ -147,13 +147,62 @@
       </header>
 
       <!-- Контейнер экранов вкладок -->
-      <main class="content-area">
-        <!-- Экран: Доска (на Этапе 2 показывает живые карты-ноды, на Этапе 3 здесь встанет бесконечный граф) -->
-        <section class="view-pane" data-pane="board">
-          <div class="stage-banner">
-            <strong>Этап 2 активен:</strong> живые карты уже синхронизируются в реальном времени. На Этапе 3 это поле станет бесконечной нодовой доской с зумом и пунктирными связями.
+      <main id="content-area" class="content-area">
+        <!-- Экран: Бесконечная нодовая доска (Этап 3) -->
+        <section class="view-pane view-pane-board" data-pane="board">
+          <div id="board-viewport" class="board-viewport">
+            <!-- Подвижный мир доски: SVG-связи и слой карточек делят общую систему координат -->
+            <div id="board-world" class="board-world">
+              <svg id="board-edges" class="board-edges" width="1" height="1"></svg>
+              <div id="board-nodes" class="board-nodes"></div>
+            </div>
+
+            <!-- Заглушка, если на доске ещё нет ни одной карты -->
+            <div id="board-empty" class="board-empty hidden">
+              <div class="empty-state glass-card">
+                <h3>Нодовая доска пуста</h3>
+                <p>Создай корневую карту (например, «Проекты»), а потом нажми «+» прямо на ней, чтобы потянуть пунктирные ветки дальше.</p>
+                <button id="btn-board-empty-add" class="btn btn-primary btn-sm" type="button">+ Создать первую карту</button>
+              </div>
+            </div>
+
+            <!-- Верхняя плавающая панель фильтра подсветки -->
+            <div class="board-overlay-top">
+              <div id="board-filter" class="board-filter-group" role="group" aria-label="Подсветка на доске">
+                <button class="filter-pill active" type="button" data-filter="all">Все</button>
+                <button class="filter-pill" type="button" data-filter="prompts">С промтами</button>
+                <button class="filter-pill" type="button" data-filter="notes">С заметками</button>
+              </div>
+            </div>
+
+            <!-- Нижняя левая панель масштаба -->
+            <div class="board-overlay-bottom-left">
+              <div class="board-control-group">
+                <button id="btn-zoom-out" class="board-ctrl-btn" type="button" title="Уменьшить">−</button>
+                <span id="zoom-label" class="zoom-label">100%</span>
+                <button id="btn-zoom-in" class="board-ctrl-btn" type="button" title="Увеличить">+</button>
+                <span class="ctrl-divider"></span>
+                <button id="btn-fit-view" class="board-ctrl-btn" type="button" title="Показать все карты">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Нижняя правая кнопка автовыравнивания дерева -->
+            <div class="board-overlay-bottom-right">
+              <button id="btn-auto-layout" class="board-action-pill" type="button" title="Автоматически выстроить все ветки дерева">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="9" y="3" width="6" height="5" rx="1"/>
+                  <rect x="3" y="16" width="6" height="5" rx="1"/>
+                  <rect x="15" y="16" width="6" height="5" rx="1"/>
+                  <path d="M12 8v4M6 16v-4h12v4"/>
+                </svg>
+                <span>Выровнять дерево</span>
+              </button>
+            </div>
           </div>
-          <div id="board-preview-grid" class="nodes-grid"></div>
         </section>
 
         <!-- Экран: Быстрый список -->
@@ -170,7 +219,7 @@
         <section class="view-pane" data-pane="inbox">
           <div class="empty-state glass-card">
             <h3>Инбокс черновиков</h3>
-            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно тестировать создание и синхронизацию основных карт.</p>
+            <p>Сырые мысли и быстрые заметки вне дерева подключим на Этапе 5. Сейчас можно свободно строить и двигать дерево на Доске.</p>
           </div>
         </section>
 
