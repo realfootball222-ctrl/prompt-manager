@@ -1,6 +1,6 @@
-// Модуль Настроек и бэкапа JSON (Этап 6):
+// Модуль Настроек и бэкапа JSON:
 // выбор акцентного цвета, привязка карт к сетке, стиль линий доски,
-// синхронизация настроек в users/{uid}/meta/config и Экспорт / Импорт всей базы
+// синхронизация настроек в users/{uid}/meta/config и Экспорт / Импорт всей базы (с поддержкой правок)
 
 import {
   doc,
@@ -8,7 +8,7 @@ import {
   onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db, saveNodeDoc, saveInboxDoc } from "./firebase.js";
-import { generateId } from "./store.js";
+import { generateId, getNodeRevisions } from "./store.js";
 
 const STORAGE_KEY = "prompt_ai_user_config_v1";
 
@@ -54,9 +54,32 @@ export function applyThemeAccent(hex) {
   root.setProperty("--accent-soft", preset.soft);
 }
 
-// Проверка и очистка структуры импортируемой карты
+// Проверка и нормализация структуры импортируемой карты (с конвертацией старого checklist -> revisions)
 function normalizeImportedNode(raw) {
   const now = Date.now();
+  const validTabs = ["prompts", "notes", "revisions"];
+
+  let revisions = [];
+  if (Array.isArray(raw.revisions)) {
+    revisions = raw.revisions.map((r) => ({
+      id: typeof r.id === "string" && r.id ? r.id : generateId("rev"),
+      text: typeof r.text === "string" ? r.text : "",
+      details: typeof r.details === "string" ? r.details : "",
+      done: Boolean(r.done),
+      urgent: Boolean(r.urgent),
+      createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : now
+    }));
+  } else if (Array.isArray(raw.checklist)) {
+    revisions = raw.checklist.map((c) => ({
+      id: typeof c.id === "string" && c.id ? c.id : generateId("rev"),
+      text: typeof c.text === "string" ? c.text : "",
+      details: "",
+      done: Boolean(c.done),
+      urgent: false,
+      createdAt: now
+    }));
+  }
+
   return {
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : generateId("node"),
     parentId: typeof raw.parentId === "string" && raw.parentId.trim() ? raw.parentId.trim() : null,
@@ -70,7 +93,7 @@ function normalizeImportedNode(raw) {
       x: Number.isFinite(Number(raw.position?.x)) ? Math.round(Number(raw.position.x)) : 180,
       y: Number.isFinite(Number(raw.position?.y)) ? Math.round(Number(raw.position.y)) : 100
     },
-    defaultTab: raw.defaultTab === "notes" ? "notes" : "prompts",
+    defaultTab: validTabs.includes(raw.defaultTab) ? raw.defaultTab : "prompts",
     prompts: Array.isArray(raw.prompts)
       ? raw.prompts.map((p) => ({
           id: typeof p.id === "string" && p.id ? p.id : generateId("p"),
@@ -79,13 +102,6 @@ function normalizeImportedNode(raw) {
         }))
       : [],
     statusNote: typeof raw.statusNote === "string" ? raw.statusNote : "",
-    checklist: Array.isArray(raw.checklist)
-      ? raw.checklist.map((c) => ({
-          id: typeof c.id === "string" && c.id ? c.id : generateId("c"),
-          text: typeof c.text === "string" ? c.text : "",
-          done: Boolean(c.done)
-        }))
-      : [],
     notes: Array.isArray(raw.notes)
       ? raw.notes.map((n) => ({
           id: typeof n.id === "string" && n.id ? n.id : generateId("n"),
@@ -93,6 +109,8 @@ function normalizeImportedNode(raw) {
           body: typeof n.body === "string" ? n.body : ""
         }))
       : [],
+    revisions,
+    checklist: [],
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
     updatedAt: now
   };
@@ -124,7 +142,6 @@ export function createSettingsController({
   let currentUid = null;
   let unsubConfig = null;
 
-  // Сразу применяем сохранённую локально тему при открытии страницы
   applyThemeAccent(config.accent);
 
   function renderControls() {
@@ -172,15 +189,20 @@ export function createSettingsController({
     }
   }
 
-  // Экспорт всей базы (карты + инбокс + настройки) в файл JSON
+  // Экспорт всей базы (карты с правками + инбокс + настройки) в файл JSON
   function exportBackup() {
     const { nodes, inbox } = getState();
+    const preparedNodes = (nodes || []).map((n) => ({
+      ...n,
+      revisions: getNodeRevisions(n)
+    }));
+
     const payload = {
       app: "prompt-manager",
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       config,
-      nodes: nodes || [],
+      nodes: preparedNodes,
       inbox: inbox || []
     };
 
@@ -200,7 +222,7 @@ export function createSettingsController({
     onToast(`Бэкап сохранён: ${payload.nodes.length} карт, ${payload.inbox.length} в Инбоксе`);
   }
 
-  // Импорт бэкапа JSON (безопасное слияние: обновляет совпавшие ID и добавляет новые)
+  // Импорт бэкапа JSON (безопасное слияние)
   async function handleImportFile(file) {
     if (!file || !currentUid) return;
 
@@ -233,7 +255,6 @@ export function createSettingsController({
       const normalizedNodes = rawNodes.map(normalizeImportedNode);
       const normalizedInbox = rawInbox.map(normalizeImportedInbox);
 
-      // Записываем пачками по 15 документов, чтобы не перегружать очередь браузера
       const allWrites = [
         ...normalizedNodes.map((n) => () => saveNodeDoc(currentUid, n)),
         ...normalizedInbox.map((i) => () => saveInboxDoc(currentUid, i))
@@ -265,7 +286,6 @@ export function createSettingsController({
     }
   }
 
-  // Слушатели элементов управления Настроек
   if (accentPickerEl) {
     accentPickerEl.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-accent-hex]");
@@ -309,7 +329,6 @@ export function createSettingsController({
       return config;
     },
 
-    // Живая синхронизация настроек между ноутом и S25 Ultra
     startSync(uid) {
       this.stopSync();
       currentUid = uid;
