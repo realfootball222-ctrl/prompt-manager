@@ -8,7 +8,7 @@
 
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon-192.png">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -136,7 +136,7 @@
             <circle cx="11" cy="11" r="8"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-          <input id="global-search" class="search-input" type="search" placeholder="Поиск карт, промтов, #тегов..." autocomplete="off">
+          <input id="global-search" class="search-input" type="search" placeholder="Поиск карт, промтов, правок, #тегов..." autocomplete="off">
           <kbd class="search-kbd desktop-only">Ctrl+K</kbd>
           <div id="search-dropdown" class="search-dropdown hidden" role="listbox"></div>
         </div>
@@ -176,6 +176,7 @@
                 <button class="filter-pill active" type="button" data-filter="all">Все</button>
                 <button class="filter-pill" type="button" data-filter="prompts">Промты</button>
                 <button class="filter-pill" type="button" data-filter="notes">Заметки</button>
+                <button class="filter-pill" type="button" data-filter="revisions">Правки</button>
               </div>
             </div>
 
@@ -228,7 +229,7 @@
               </div>
 
               <input id="input-inbox-title" class="input" type="text" placeholder="Заголовок (необязательно)" maxlength="100">
-              <textarea id="input-inbox-body" class="inbox-textarea" placeholder="Скинь сюда сырой промт, идею или кусок ответа ИИ..."></textarea>
+              <textarea id="input-inbox-body" class="inbox-textarea" placeholder="Скинь сюда сырой промт, идею, правку или кусок ответа ИИ..."></textarea>
 
               <div class="inbox-composer-footer">
                 <button class="btn btn-primary btn-sm" type="submit">+ Сохранить в Инбокс</button>
@@ -239,7 +240,7 @@
           </div>
         </section>
 
-        <!-- Экран: Настройки (Этап 6) -->
+        <!-- Экран: Настройки -->
         <section class="view-pane" data-pane="settings">
           <div class="settings-stack">
             <!-- Блок 1: Внешний вид и поведение доски -->
@@ -280,7 +281,7 @@
             <!-- Блок 2: Резервное копирование JSON -->
             <div class="glass-card settings-card">
               <h3>Резервная копия (JSON)</h3>
-              <p class="subtitle">Сохраняй всю базу (карты, промты, чек-листы, заметки и Инбокс) в один файл или восстанавливай из бэкапа.</p>
+              <p class="subtitle">Сохраняй всю базу (карты, промты, правки, заметки и Инбокс) в один файл или восстанавливай из бэкапа.</p>
 
               <div class="backup-actions">
                 <button id="btn-export-json" class="btn btn-outline-accent" type="button">
@@ -458,9 +459,10 @@
 
         <div class="field">
           <span>В какой раздел карты добавить</span>
-          <div id="move-kind-switch" class="move-kind-switch">
+          <div id="move-kind-switch" class="move-kind-switch" style="grid-template-columns: repeat(3, 1fr);">
             <button class="move-kind-btn active" type="button" data-move-kind="prompt">Как промт</button>
             <button class="move-kind-btn" type="button" data-move-kind="note">Как заметку</button>
+            <button class="move-kind-btn" type="button" data-move-kind="revision">Как правку</button>
           </div>
         </div>
 
