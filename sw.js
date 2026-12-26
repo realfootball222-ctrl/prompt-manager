@@ -1,8 +1,8 @@
-// Service Worker для Промт.ИИ (v2)
+// Service Worker для Промт.ИИ (v3 — добавлена вкладка «Правки»)
 // Стратегия Network-First с таймаутом 2.5с: при хорошем интернете правки с GitHub
 // прилетают сразу, а в офлайне или на слабой связи приложение мгновенно берёт кэш.
 
-const CACHE_NAME = "prompt-ai-shell-v2";
+const CACHE_NAME = "prompt-ai-shell-v3";
 
 // Локальные файлы оболочки приложения
 const APP_ASSETS = [
