@@ -1,8 +1,8 @@
 /* =========================================================
-   Шторка инспектора карты (Промты | Заметки) + свайп вниз + бейджи нод
+   Шторка инспектора карты (Промты | Заметки | Правки) + свайп вниз + бейджи
    ========================================================= */
 
-/* Дополнительные стили бейджей для режимов доски (Все | Промты | Заметки) */
+/* Бейджи для режимов доски, списка и поиска */
 .mini-badge-zero {
   opacity: 0.52;
 }
@@ -11,6 +11,35 @@
   color: #6ee7b7;
   background: rgba(16, 185, 129, 0.12);
   border-color: rgba(16, 185, 129, 0.28);
+}
+
+.mini-badge-rev {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.mini-badge-rev-urgent {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.42);
+}
+
+.mini-badge-rev-done {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.34);
+}
+
+/* Метки правок в выпадающем поиске Ctrl+K */
+.search-res-kind.kind-revision {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.search-res-kind.kind-revision-urgent {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
 }
 
 .inspector-backdrop {
@@ -274,7 +303,7 @@
   background: var(--bg-input);
 }
 
-/* Главный переключатель Промты | Заметки */
+/* Главный переключатель Промты | Заметки | Правки */
 .insp-tabs-wrap {
   padding: 12px 18px 0;
   flex-shrink: 0;
@@ -282,7 +311,7 @@
 
 .insp-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -291,9 +320,9 @@
 }
 
 .insp-tab-btn {
-  border: none;
+  border: 1px solid transparent;
   border-radius: 9px;
-  padding: 9px 10px;
+  padding: 8px 6px;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
@@ -303,8 +332,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  transition: background 0.16s ease, color 0.16s ease;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .insp-tab-btn:hover {
@@ -312,9 +342,9 @@
 }
 
 .insp-tab-btn.active {
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(245, 158, 11, 0.12));
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fbbf24;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .insp-tab-count {
@@ -324,6 +354,16 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   color: inherit;
+}
+
+.insp-tab-count.is-urgent {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+}
+
+.insp-tab-count.is-all-done {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
 }
 
 /* Прокручиваемое тело шторки */
@@ -558,11 +598,6 @@
   min-height: 92px;
 }
 
-.acc-hint {
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
 /* Блок авто-переменных {{...}} внутри промта */
 .vars-box {
   padding: 10px;
@@ -699,68 +734,86 @@
   outline: none;
 }
 
-/* Вкладка Заметки: Чек-лист */
-.checklist-box {
-  padding: 12px;
+/* =========================================================
+   Вкладка «Правки»: прогресс-бар, фильтры, быстрый ввод и список
+   ========================================================= */
+.rev-summary-card {
+  padding: 12px 13px;
   border-radius: 12px;
-  background: rgba(25, 32, 46, 0.72);
+  background: rgba(25, 32, 46, 0.78);
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.checklist-items {
+.rev-summary-top {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.rev-summary-title {
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.rev-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.rev-urgent-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.18);
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  color: #fda4af;
+}
+
+.rev-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.rev-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.22s ease, background 0.22s ease;
+}
+
+.rev-progress-fill.is-complete {
+  background: var(--success);
+}
+
+.rev-progress-fill.has-urgent {
+  background: #f43f5e;
+}
+
+/* Быстрая строка добавления новой правки */
+.rev-add-form {
+  display: flex;
+  align-items: center;
   gap: 6px;
 }
 
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 5px 6px;
-  border-radius: 8px;
-  transition: background 0.14s ease;
-}
-
-.check-row:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.check-box {
-  width: 17px;
-  height: 17px;
-  accent-color: var(--accent);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.check-text {
+.rev-add-input {
   flex: 1;
-  font-size: 13px;
-  line-height: 1.38;
-  color: var(--text-main);
-  word-break: break-word;
-  cursor: pointer;
-}
-
-.check-row.is-done .check-text {
-  color: var(--text-dim);
-  text-decoration: line-through;
-}
-
-.check-add-form {
-  display: flex;
-  gap: 7px;
-  margin-top: 2px;
-}
-
-.check-add-input {
-  flex: 1;
-  padding: 8px 10px;
-  border-radius: 8px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-input);
   color: var(--text-main);
@@ -769,24 +822,352 @@
   outline: none;
 }
 
-.check-add-input:focus {
-  border-color: rgba(245, 158, 11, 0.55);
+.rev-add-input:focus {
+  border-color: var(--accent);
 }
 
-.check-add-btn {
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  background: rgba(245, 158, 11, 0.14);
-  color: var(--accent);
+.rev-urgent-toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
   font-family: inherit;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.check-add-btn:hover {
-  background: rgba(245, 158, 11, 0.26);
+.rev-urgent-toggle:hover {
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+.rev-urgent-toggle.active {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: #f43f5e;
+  color: #fda4af;
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.24);
+}
+
+.rev-add-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: none;
+  background: var(--accent);
+  color: #11141a;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, transform 0.1s ease;
+}
+
+.rev-add-btn:hover {
+  background: var(--accent-hover);
+}
+
+.rev-add-btn:active {
+  transform: scale(0.95);
+}
+
+/* Панель фильтров и кнопка копирования списка */
+.rev-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rev-filters {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(10, 13, 19, 0.65);
+  border: 1px solid var(--border-subtle);
+}
+
+.rev-filter-btn {
+  border: none;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.rev-filter-btn:hover {
+  color: var(--text-main);
+}
+
+.rev-filter-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rev-filter-btn.is-urgent-tab.active {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+.rev-copy-list-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.rev-copy-list-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.rev-copy-list-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.rev-copy-list-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Список пунктов правок */
+.rev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rev-item {
+  border-radius: 12px;
+  background: rgba(25, 32, 46, 0.78);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  transition: border-color 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+}
+
+.rev-item.is-urgent {
+  border-left-color: #f43f5e;
+  background: rgba(42, 24, 34, 0.62);
+}
+
+.rev-item.is-done {
+  border-left-color: var(--success);
+  opacity: 0.74;
+}
+
+.rev-item.is-expanded {
+  border-color: rgba(255, 255, 255, 0.2);
+  opacity: 1;
+}
+
+.rev-item.is-urgent.is-expanded {
+  border-color: rgba(244, 63, 94, 0.45);
+}
+
+.rev-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 10px 10px 11px;
+}
+
+.rev-check {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--success);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rev-num {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.rev-item.is-urgent .rev-num {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+}
+
+.rev-item.is-done .rev-num {
+  background: rgba(34, 197, 94, 0.16);
+  color: #86efac;
+}
+
+.rev-main {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rev-text-display {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.rev-item.is-done .rev-text-display {
+  color: var(--text-dim);
+  text-decoration: line-through;
+}
+
+.rev-details-preview {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rev-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.rev-flag-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rev-flag-btn:hover {
+  background: rgba(244, 63, 94, 0.14);
+  color: #fda4af;
+}
+
+.rev-flag-btn.is-active {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+/* Раскрываемый блок редактирования и комментария правки */
+.rev-expand-body {
+  padding: 0 11px 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rev-edit-input {
+  margin-top: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.rev-edit-details {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(10, 13, 19, 0.65);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.rev-edit-input:focus,
+.rev-edit-details:focus {
+  border-color: var(--accent);
+}
+
+.rev-expand-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rev-order-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rev-mini-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.rev-mini-pill:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-main);
 }
 
 .insp-empty-hint {
@@ -847,7 +1228,18 @@
   }
 
   .insp-tabs-wrap {
-    padding: 10px 16px 0;
+    padding: 10px 14px 0;
+  }
+
+  .insp-tab-btn {
+    font-size: 12px;
+    padding: 8px 4px;
+    gap: 4px;
+  }
+
+  .insp-tab-count {
+    font-size: 10px;
+    padding: 1px 5px;
   }
 
   .insp-body {
@@ -860,5 +1252,9 @@
 
   .acc-copy-pill {
     padding: 0 8px;
+  }
+
+  .rev-filter-btn {
+    padding: 5px 7px;
   }
 }
