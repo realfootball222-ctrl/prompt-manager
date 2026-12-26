@@ -1,5 +1,7 @@
-// Модуль Этапа 5: Быстрый список с фильтрами и 1-тап копированием,
-// глобальный поиск (Ctrl+K) с перелётом к ноде и Инбокс с переносом в карты
+// Модуль Быстрого списка (фильтры + 1-тап копирование),
+// глобального поиска (Ctrl+K) с перелётом к ноде и Инбокса (с поддержкой Правки)
+
+import { getNodeRevisions, getRevisionStats } from "./store.js";
 
 export function escapeHtml(str = "") {
   return String(str)
@@ -69,7 +71,7 @@ function formatShortDate(ts) {
   });
 }
 
-// Проверка совпадения карты со строкой поиска
+// Проверка совпадения карты со строкой поиска (включая Правки)
 export function matchesNodeQuery(node, q) {
   if (!q) return true;
   if ((node.title || "").toLowerCase().includes(q)) return true;
@@ -87,7 +89,25 @@ export function matchesNodeQuery(node, q) {
   ) {
     return true;
   }
+  const revisions = getNodeRevisions(node);
+  if (revisions.some((r) => `${r.text} ${r.details}`.toLowerCase().includes(q))) {
+    return true;
+  }
   return false;
+}
+
+// Формирует бейдж правок для карточки в Списке и Избранном
+function renderRevisionBadge(revStats) {
+  if (revStats.total === 0) {
+    return `<span class="mini-badge mini-badge-zero">Правки: 0</span>`;
+  }
+  if (revStats.open === 0) {
+    return `<span class="mini-badge mini-badge-rev-done">Правки: ${revStats.done}/${revStats.total} ✓</span>`;
+  }
+  if (revStats.urgentOpen > 0) {
+    return `<span class="mini-badge mini-badge-rev-urgent">! Правки: ${revStats.done}/${revStats.total}</span>`;
+  }
+  return `<span class="mini-badge mini-badge-rev">Правки: ${revStats.done}/${revStats.total}</span>`;
 }
 
 // =========================================================
@@ -96,13 +116,11 @@ export function matchesNodeQuery(node, q) {
 export function renderEnhancedCard(node, nodesMap, activeTag = "") {
   const path = getParentPath(node, nodesMap);
   const prompts = Array.isArray(node.prompts) ? node.prompts : [];
-  const checklist = Array.isArray(node.checklist) ? node.checklist : [];
-  const doneCount = checklist.filter((item) => item.done).length;
+  const revStats = getRevisionStats(node);
   const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
   const tags = Array.isArray(node.tags) ? node.tags : [];
   const statusText = (node.statusNote || "").trim();
 
-  // Показываем до 3 первых промтов прямо на карточке для мгновенного копирования одной рукой
   const previewPrompts = prompts.slice(0, 3);
   const extraPromptsCount = Math.max(0, prompts.length - previewPrompts.length);
 
@@ -210,9 +228,9 @@ export function renderEnhancedCard(node, nodesMap, activeTag = "") {
       }
 
       <div class="node-card-footer">
-        <span class="mini-badge mini-badge-prompt">&lt;/&gt; ${prompts.length}</span>
-        <span class="mini-badge mini-badge-note">Задачи: ${doneCount}/${checklist.length}</span>
-        ${notesCount > 0 ? `<span class="mini-badge">Заметок: ${notesCount}</span>` : ""}
+        <span class="mini-badge ${prompts.length > 0 ? "mini-badge-prompt" : "mini-badge-zero"}">&lt;/&gt; ${prompts.length}</span>
+        ${renderRevisionBadge(revStats)}
+        ${notesCount > 0 ? `<span class="mini-badge mini-badge-note">Зам: ${notesCount}</span>` : ""}
         ${tags
           .map(
             (t) =>
@@ -232,7 +250,6 @@ export function renderListToolbar(toolbarEl, state, nodesMap) {
     return;
   }
 
-  // Находим все корневые ветки и считаем, сколько карт в каждой из них
   const roots = nodes
     .filter((n) => !n.parentId || !nodesMap.has(n.parentId))
     .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
@@ -248,7 +265,6 @@ export function renderListToolbar(toolbarEl, state, nodesMap) {
       ? state.listBranchFilter
       : "all";
 
-  // Собираем все уникальные теги по базе
   const tagCounts = new Map();
   for (const n of nodes) {
     if (!Array.isArray(n.tags)) continue;
@@ -325,7 +341,7 @@ export function createGlobalSearch({
   let activeIndex = -1;
   let isOpen = false;
 
-  // Собираем плоский список совпадений по картам, промтам, заметкам и Инбоксу
+  // Собираем совпадения по картам, промтам, заметкам, правкам и Инбоксу
   function computeResults(query) {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -388,6 +404,25 @@ export function createGlobalSearch({
           }
         });
       }
+
+      const revisions = getNodeRevisions(node);
+      revisions.forEach((r, idx) => {
+        const text = `${r.text || ""} ${r.details || ""}`.toLowerCase();
+        if (text.includes(q)) {
+          const isUrgentOpen = r.urgent && !r.done;
+          const statusLabel = r.done ? "Готово" : isUrgentOpen ? "Срочно" : "Открыто";
+          hits.push({
+            type: "revision",
+            nodeId: node.id,
+            color: isUrgentOpen ? "#f43f5e" : node.color || "#f59e0b",
+            title: (r.text || "").trim() || `Правка #${idx + 1}`,
+            badge: isUrgentOpen ? "Срочно" : "Правка",
+            badgeClass: isUrgentOpen ? "kind-revision-urgent" : "kind-revision",
+            sub: `${node.title} · ${statusLabel}${r.details ? " — " + r.details.slice(0, 56) : ""}`,
+            copyBody: r.details ? `${r.text}\n${r.details}`.trim() : (r.text || "").trim()
+          });
+        }
+      });
     }
 
     for (const item of inbox || []) {
@@ -486,7 +521,6 @@ export function createGlobalSearch({
     if (!res) return;
 
     close();
-    // Сбрасываем фильтр поиска, чтобы на доске не осталось затемнение остальных веток
     inputEl.value = "";
     onQueryChange("");
 
@@ -573,7 +607,6 @@ export function createGlobalSearch({
     }
   });
 
-  // Закрываем выпадашку при клике вне строки поиска
   document.addEventListener("click", (e) => {
     if (isOpen && !e.target.closest(".search-wrap")) {
       close();
@@ -610,7 +643,7 @@ export function createInboxController({
   onToast
 }) {
   let movingInboxId = null;
-  let selectedMoveKind = "prompt"; // prompt | note
+  let selectedMoveKind = "prompt"; // prompt | note | revision
 
   function setMoveKind(kind) {
     selectedMoveKind = kind;
@@ -647,7 +680,6 @@ export function createInboxController({
     modalEl.classList.add("hidden");
   }
 
-  // Добавление новой быстрой заметки в Инбокс
   formAddEl.addEventListener("submit", async (e) => {
     e.preventDefault();
     const title = titleInputEl.value.trim();
@@ -663,7 +695,6 @@ export function createInboxController({
     onToast("Сохранено в Инбокс");
   });
 
-  // Быстрая отправка по Ctrl+Enter из текстового поля Инбокса
   bodyInputEl.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -671,7 +702,6 @@ export function createInboxController({
     }
   });
 
-  // Действия на карточках Инбокса
   listEl.addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-inbox-action]");
     if (!btn) return;
@@ -695,7 +725,6 @@ export function createInboxController({
     }
   });
 
-  // События модального окна переноса
   modalKindSwitchEl.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-move-kind]");
     if (btn) setMoveKind(btn.dataset.moveKind);
@@ -719,12 +748,17 @@ export function createInboxController({
 
     const ok = await onMoveInboxToNode(inboxId, targetNodeId, kind);
     if (ok) {
-      onToast(kind === "prompt" ? "Перенесено в карту как промт" : "Перенесено в карту как заметка");
+      const msg =
+        kind === "prompt"
+          ? "Перенесено в карту как промт"
+          : kind === "revision"
+          ? "Перенесено в карту как правка"
+          : "Перенесено в карту как заметка";
+      onToast(msg);
       onOpenNode(targetNodeId);
     }
   });
 
-  // Отрисовка списка черновиков Инбокса
   function render(state) {
     const q = state.searchQuery;
     const items = (state.inbox || []).filter((item) => {
