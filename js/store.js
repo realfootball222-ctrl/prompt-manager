@@ -7,13 +7,66 @@ import {
   deleteInboxDoc
 } from "./firebase.js";
 
-// Генерация уникального ID для карт, промтов, заметок и черновиков
+// Генерация уникального ID для карт, промтов, заметок, правок и черновиков
 export function generateId(prefix = "node") {
   const rand =
     typeof crypto !== "undefined" && crypto.randomUUID
       ? crypto.randomUUID().slice(0, 8)
       : Math.random().toString(36).slice(2, 10);
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+// Единый геттер списка правок карты с автомиграцией старого поля checklist
+export function getNodeRevisions(node) {
+  if (!node) return [];
+
+  if (Array.isArray(node.revisions)) {
+    return node.revisions.map((r) => ({
+      id: typeof r.id === "string" && r.id ? r.id : generateId("rev"),
+      text: typeof r.text === "string" ? r.text : "",
+      details: typeof r.details === "string" ? r.details : "",
+      done: Boolean(r.done),
+      urgent: Boolean(r.urgent),
+      createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : 0
+    }));
+  }
+
+  // Безопасный перенос пунктов из старого чек-листа, если revisions ещё не сохранялись
+  if (Array.isArray(node.checklist) && node.checklist.length > 0) {
+    return node.checklist.map((c) => ({
+      id: typeof c.id === "string" && c.id ? c.id : generateId("rev"),
+      text: typeof c.text === "string" ? c.text : "",
+      details: "",
+      done: Boolean(c.done),
+      urgent: false,
+      createdAt: 0
+    }));
+  }
+
+  return [];
+}
+
+// Краткая сводка по правкам карты для бейджей на Доске, в Списке и шторке
+export function getRevisionStats(node) {
+  const list = getNodeRevisions(node);
+  const total = list.length;
+  let done = 0;
+  let urgentOpen = 0;
+
+  for (const item of list) {
+    if (item.done) {
+      done += 1;
+    } else if (item.urgent) {
+      urgentOpen += 1;
+    }
+  }
+
+  return {
+    total,
+    done,
+    open: total - done,
+    urgentOpen
+  };
 }
 
 // Стартовый экран: на S25 Ultra сразу «Список», на ноуте — «Доска»
@@ -25,7 +78,7 @@ function getDefaultView() {
 const state = {
   user: null,
   activeView: getDefaultView(),
-  boardFilter: "all", // all | prompts | notes
+  boardFilter: "all", // all | prompts | notes | revisions
   listBranchFilter: "all", // all | rootNodeId
   listTagFilter: "", // "" | tagName
   nodes: [],
@@ -203,8 +256,8 @@ export const store = {
       defaultTab: "prompts",
       prompts: [],
       statusNote: "",
-      checklist: [],
       notes: [],
+      revisions: [],
       createdAt: now,
       updatedAt: now
     };
@@ -371,12 +424,37 @@ export const store = {
     await deleteInboxDoc(state.user.uid, itemId);
   },
 
-  // Перенос черновика из Инбокса в выбранную карту (как новый промт или как заметку)
+  // Перенос черновика из Инбокса в выбранную карту (как промт, заметку или правку)
   async moveInboxToNode(inboxId, targetNodeId, kind = "prompt") {
     if (!state.user) return false;
     const draftItem = state.inbox.find((i) => i.id === inboxId);
     const targetNode = state.nodes.find((n) => n.id === targetNodeId);
     if (!draftItem || !targetNode) return false;
+
+    const now = Date.now();
+
+    if (kind === "revision") {
+      const existingRevs = getNodeRevisions(targetNode);
+      const revEntry = {
+        id: generateId("rev"),
+        text: (draftItem.title || "").trim() || (draftItem.body || "").trim().slice(0, 120) || "Правка из Инбокса",
+        details: (draftItem.body || "").trim(),
+        done: false,
+        urgent: false,
+        createdAt: now
+      };
+
+      await saveNodeDoc(state.user.uid, {
+        ...targetNode,
+        revisions: [...existingRevs, revEntry],
+        checklist: [],
+        defaultTab: "revisions",
+        updatedAt: now
+      });
+
+      await deleteInboxDoc(state.user.uid, inboxId);
+      return true;
+    }
 
     const isPrompt = kind === "prompt";
     const fieldKey = isPrompt ? "prompts" : "notes";
@@ -388,12 +466,11 @@ export const store = {
       body: (draftItem.body || "").trim()
     };
 
-    // Сначала сохраняем в карту, и только после успеха удаляем из Инбокса
     await saveNodeDoc(state.user.uid, {
       ...targetNode,
       [fieldKey]: [...existingList, entry],
       defaultTab: isPrompt ? "prompts" : "notes",
-      updatedAt: Date.now()
+      updatedAt: now
     });
 
     await deleteInboxDoc(state.user.uid, inboxId);
