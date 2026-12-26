@@ -1,6 +1,8 @@
 // Движок бесконечной нодовой доски: панорамирование, зум (мышь + мультитач),
 // перетаскивание нод с привязкой к сетке 24px, пунктирные/сплошные связи Безье,
-// сворачивание веток, автовыравнивание, фокус камеры и чистые режимы бейджей
+// сворачивание веток, автовыравнивание, фокус камеры и режимы бейджей (включая «Правки»)
+
+import { getNodeRevisions, getRevisionStats } from "./store.js";
 
 const NODE_WIDTH = 228;
 const NODE_HEIGHT_EST = 112;
@@ -23,16 +25,17 @@ function matchesSearch(node, query) {
   if (Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase().includes(query))) return true;
   if (Array.isArray(node.prompts) && node.prompts.some((p) => `${p.title} ${p.body}`.toLowerCase().includes(query))) return true;
   if (Array.isArray(node.notes) && node.notes.some((n) => `${n.title} ${n.body}`.toLowerCase().includes(query))) return true;
+  const revisions = getNodeRevisions(node);
+  if (revisions.some((r) => `${r.text} ${r.details}`.toLowerCase().includes(query))) return true;
   return false;
 }
 
-// Формирует чистый набор бейджей на ноде в зависимости от режима доски (без тускнения карт)
+// Формирует чистый набор бейджей на ноде в зависимости от режима доски (Все | Промты | Заметки | Правки)
 function renderNodeBadges(node, mode) {
   const promptsCount = Array.isArray(node.prompts) ? node.prompts.length : 0;
-  const checklist = Array.isArray(node.checklist) ? node.checklist : [];
-  const doneCount = checklist.filter((item) => item.done).length;
   const notesCount = Array.isArray(node.notes) ? node.notes.length : 0;
   const hasStatus = Boolean((node.statusNote || "").trim());
+  const revStats = getRevisionStats(node);
 
   if (mode === "prompts") {
     return `
@@ -44,19 +47,46 @@ function renderNodeBadges(node, mode) {
 
   if (mode === "notes") {
     return `
-      <span class="mini-badge ${checklist.length > 0 ? "mini-badge-note" : "mini-badge-zero"}">
-        Задачи: ${doneCount}/${checklist.length}
-      </span>
       <span class="mini-badge ${notesCount > 0 ? "mini-badge-note" : "mini-badge-zero"}">
-        Зам: ${notesCount}
+        Заметки: ${notesCount}
       </span>
       ${hasStatus ? `<span class="mini-badge mini-badge-status">Статус</span>` : ""}
     `;
   }
 
+  if (mode === "revisions") {
+    if (revStats.total === 0) {
+      return `<span class="mini-badge mini-badge-zero">Правки: 0</span>`;
+    }
+    if (revStats.open === 0) {
+      return `<span class="mini-badge mini-badge-rev-done">Правки: ${revStats.done}/${revStats.total} ✓</span>`;
+    }
+    if (revStats.urgentOpen > 0) {
+      return `
+        <span class="mini-badge mini-badge-rev-urgent">! Срочно: ${revStats.urgentOpen}</span>
+        <span class="mini-badge mini-badge-rev">Откр: ${revStats.open}/${revStats.total}</span>
+      `;
+    }
+    return `
+      <span class="mini-badge mini-badge-rev">Правки: ${revStats.done}/${revStats.total}</span>
+    `;
+  }
+
+  // Режим «Все»: компактная сводка по промтам, правкам и заметкам
+  let revBadge = `<span class="mini-badge mini-badge-zero">Пр: 0</span>`;
+  if (revStats.total > 0) {
+    if (revStats.open === 0) {
+      revBadge = `<span class="mini-badge mini-badge-rev-done">Пр: ${revStats.done}/${revStats.total} ✓</span>`;
+    } else if (revStats.urgentOpen > 0) {
+      revBadge = `<span class="mini-badge mini-badge-rev-urgent">! Пр: ${revStats.done}/${revStats.total}</span>`;
+    } else {
+      revBadge = `<span class="mini-badge mini-badge-rev">Пр: ${revStats.done}/${revStats.total}</span>`;
+    }
+  }
+
   return `
     <span class="mini-badge ${promptsCount > 0 ? "mini-badge-prompt" : "mini-badge-zero"}">&lt;/&gt; ${promptsCount}</span>
-    <span class="mini-badge ${checklist.length > 0 ? "mini-badge-note" : "mini-badge-zero"}">${doneCount}/${checklist.length}</span>
+    ${revBadge}
     ${notesCount > 0 ? `<span class="mini-badge mini-badge-note">Зам: ${notesCount}</span>` : ""}
   `;
 }
@@ -79,7 +109,7 @@ export function createBoardCanvas({
 }) {
   const camera = { x: 80, y: 60, zoom: 1 };
 
-  // Настройки поведения доски из модуля Настроек (Этап 6)
+  // Настройки поведения доски из модуля Настроек
   let snapToGrid = true;
   let edgeStyle = "dashed"; // dashed | solid
 
